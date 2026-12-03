@@ -30,6 +30,11 @@ def fonte(nome):
         ini = txt.index('export function criarMapa')
         fim = txt.index('export function desenharArea')
         txt = txt[:ini] + CRIAR_MAPA_DEMO + txt[fim:]
+    if nome == 'motoqueiro':
+        # treinamento/demonstração: sem o limite de 100 m do GPS (no app de verdade ele continua)
+        antes = "const comLimite = ctx.perfil.papel !== 'lider';"
+        assert antes in txt
+        txt = txt.replace(antes, 'const comLimite = false; // treinamento: sem limite de distância')
     if nome == 'comum':
         txt = txt.replace('<div class="linha-botoes"><a class="btn" href="${url}" target="_blank" rel="noopener" download="${esc(arq.nome)}">Abrir em tela cheia / baixar</a></div>', '')
         assert 'download=' not in txt
