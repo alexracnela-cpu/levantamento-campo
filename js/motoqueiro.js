@@ -11,10 +11,13 @@ import {
 import { abrirModal, confirmar, verOficio, guardarOficio, seloStatus } from './comum.js';
 import {
   salvarPonto, excluirPonto, adicionarFoto, removerFotoLocal, aoMudarFila, estadoFila, salvarRede, excluirRede,
-  finalizarTarefa, salvarEstrutura, excluirEstrutura,
+  finalizarTarefa, salvarEstrutura, excluirEstrutura, salvarCota, excluirCota,
 } from './sync.js';
 import {
-  EstruturaNoMapa, SUGESTOES_ESTRUTURA, nomeEstrutura, formatarArea, svgEstrutura,
+  CotaNoMapa, textoCota, distanciaCota, svgCota,
+} from './cota.js';
+import {
+  EstruturaNoMapa, SUGESTOES_ESTRUTURA, nomeEstrutura, formatarArea, svgEstrutura, proximoNome, levarPara, girar,
 } from './estrutura.js';
 import {
   RedeNoMapa, TIPOS, SITUACOES, CABOS, CORES, svgLinha, formatarMetros, metragemRede, medidaInformada,
@@ -189,6 +192,7 @@ export async function telaCampo(el, { id }, ctx) {
       <button class="btn" id="b-terminei">✓ Terminei</button>
       <button class="btn" id="b-rede">〰 Desenhar rede</button>
       <button class="btn" id="b-estrutura">⬠ Estrutura</button>
+      <button class="btn" id="b-cota">📏 Cota</button>
       <button class="btn primario" id="b-aqui">+ Ponto onde estou</button>
     </div>
     <div class="campo-esq">
@@ -313,7 +317,8 @@ export async function telaCampo(el, { id }, ctx) {
   const atualizarResumo = () => {
     const metros = [...redes.values()].reduce((t, r) => t + metragemRede(r.rede), 0);
     const nEst = estruturas.size;
-    $('#campo-contagem', el).textContent = `${simbolos.size} ponto(s)${redes.size ? ` · ${formatarMetros(metros)} de rede` : ''}${nEst ? ` · ${nEst} estrutura(s)` : ''}`;
+    const nCot = cotas.size;
+    $('#campo-contagem', el).textContent = `${simbolos.size} ponto(s)${redes.size ? ` · ${formatarMetros(metros)} de rede` : ''}${nEst ? ` · ${nEst} estrutura(s)` : ''}${nCot ? ` · ${nCot} cota(s)` : ''}`;
   };
 
   const pontosBons = new Map(); // rede id -> pontos aceitos (para desfazer arrasto longe demais)
@@ -323,6 +328,8 @@ export async function telaCampo(el, { id }, ctx) {
       editavel: !travada,
       aoTocar: (alvo, ll) => {
         if (travada) { aviso(`Rede: ${formatarMetros(metragemRede(alvo.rede))}. Demanda entregue: só consulta.`); return; }
+        if (desenhandoCota) { adicionarPontoCota([ll.lat, ll.lng]); return; }
+        if (posEst) { posicionarEst([ll.lat, ll.lng]); return; }
         if (desenhandoEst) { adicionarVerticeEst([ll.lat, ll.lng]); return; }
         if (desenhando) { adicionarVertice([ll.lat, ll.lng]); return; }
         selecionarRede(alvo);
@@ -359,6 +366,7 @@ export async function telaCampo(el, { id }, ctx) {
   const estruturas = new Map();
   let estSel = null;
   let desenhandoEst = false;
+  let posEst = null; // { es, modo: 'copiar' | 'mover' } — esperando o toque no mapa
   let estAntes = [];
   const estBons = new Map(); // estrutura id -> cantos aceitos (para desfazer arrasto longe demais)
   const carregarEstruturas = async () => {
@@ -381,6 +389,8 @@ export async function telaCampo(el, { id }, ctx) {
       editavel: !travada,
       aoTocar: (alvo) => {
         if (travada) { aviso(`${nomeEstrutura(alvo.est)} · ${formatarArea(alvo.area)}. Demanda entregue: só consulta.`); return; }
+        if (desenhandoCota) { adicionarPontoCota(alvo.centro()); return; }
+        if (posEst) { posicionarEst(alvo.centro()); return; }
         if (desenhando || desenhandoEst) return;
         selecionarEstrutura(alvo);
       },
@@ -397,6 +407,50 @@ export async function telaCampo(el, { id }, ctx) {
     return es;
   };
   (await carregarEstruturas()).forEach(criarEstrutura);
+
+  // ---- cotas: medida entre 2 pontos (como a cota do AutoCAD); servidor + fila do celular
+  const cotas = new Map();
+  let cotaSel = null;
+  let desenhandoCota = false;
+  const cotaBons = new Map();
+  const carregarCotas = async () => {
+    let lista = (await local.cacheLer(`cotas:${id}`)) || [];
+    if (navigator.onLine) {
+      try {
+        const srv = await api.cotas(id);
+        const fila = await local.todos('fila');
+        const pend = new Map(fila.filter((f) => f.dados.tarefa_id === id && (f.tipo === 'cota' || f.tipo === 'excluir_cota')).map((f) => [f.id, f]));
+        lista = srv.filter((r) => pend.get(r.id)?.tipo !== 'excluir_cota')
+          .map((r) => (pend.get(r.id)?.tipo === 'cota' ? { ...r, ...pend.get(r.id).dados } : r));
+        pend.forEach((f, rid) => { if (f.tipo === 'cota' && !lista.some((r) => r.id === rid)) lista.push(f.dados); });
+        await local.cacheGravar(`cotas:${id}`, lista);
+      } catch { /* segue com a cópia local */ }
+    }
+    return lista;
+  };
+  const criarCota = (c) => {
+    const ct = new CotaNoMapa(mapa, c, {
+      editavel: !travada,
+      aoTocar: (alvo) => {
+        if (travada) { aviso(`Cota: ${textoCota(alvo.cota)}. Demanda entregue: só consulta.`); return; }
+        if (desenhandoCota) { if (alvo !== cotaSel && alvo.cota.pontos[0]) adicionarPontoCota(alvo.cota.pontos[0]); return; }
+        if (desenhando || desenhandoEst || posEst) return;
+        selecionarCota(alvo);
+      },
+      aoMudar: (alvo, i) => {
+        const p = alvo.cota.pontos[i];
+        if (p && !pertoDeMim(p[0], p[1])) { alvo.atualizar({ pontos: cotaBons.get(alvo.cota.id) || [] }); return; }
+        cotaBons.set(alvo.cota.id, alvo.cota.pontos.map((x) => [...x]));
+        if (alvo.cota.pontos.length === 2) { salvarCota(alvo.cota); alvo.salva = true; }
+        if (cotaSel === alvo) renderFicha();
+      },
+    });
+    ct.salva = (c.pontos || []).length === 2;
+    cotas.set(c.id, ct);
+    cotaBons.set(c.id, ct.cota.pontos.map((x) => [...x]));
+    return ct;
+  };
+  (await carregarCotas()).forEach(criarCota);
 
   // consulta de um ponto de demanda entregue (sem editar)
   const verPontoTravado = (simb) => {
@@ -417,6 +471,8 @@ export async function telaCampo(el, { id }, ctx) {
       editavel: !travada,
       aoTocar: (simb) => {
         if (travada) { verPontoTravado(simb); return; }
+        if (desenhandoCota) { adicionarPontoCota(simb.latlng); return; } // ponta da cota no centro do poste
+        if (posEst) { posicionarEst(simb.latlng); return; }
         if (desenhandoEst) { adicionarVerticeEst(simb.latlng); return; } // canto no centro do poste
         if (desenhando) { adicionarVertice(simb.latlng); return; } // encaixa a rede no centro do poste
         selecionar(simb);
@@ -581,6 +637,21 @@ export async function telaCampo(el, { id }, ctx) {
     const e = es.est;
     const n = e.pontos.length;
     ficha.hidden = false;
+    if (posEst && posEst.es === es) {
+      const copiar = posEst.modo === 'copiar';
+      ficha.innerHTML = `
+        <div class="ficha-alca"></div>
+        <div class="ficha-topo">
+          <div class="ficha-titulo">${svgEstrutura(30, 18)}<b>${copiar ? 'Copiar' : 'Mover'} "${esc(nomeEstrutura(e))}"</b></div>
+          <span class="medida-est">${formatarArea(es.area)}</span>
+        </div>
+        <p class="ficha-dica">${copiar
+    ? `Toque no mapa onde a cópia deve ficar: o centro dela vai para o lugar do toque. Mesmo formato e tamanho; nome: <b>${esc(proximoNome(e.nome) || 'Estrutura')}</b>.`
+    : 'Toque no mapa onde a estrutura deve ficar: o centro dela vai para o lugar do toque.'}</p>
+        <div class="linha-botoes"><button class="btn" id="e-cancelar-pos">Cancelar</button></div>`;
+      $('#e-cancelar-pos', ficha).onclick = () => { posEst = null; mapa.getContainer().classList.remove('desenhando'); renderFicha(); };
+      return;
+    }
     const dica = desenhandoEst
       ? (n < 3 ? `Toque nos cantos da estrutura no mapa (faltam ${3 - n}). Tocar num poste usa o centro dele.` : 'Continue tocando nos cantos ou toque em Concluir.')
       : 'Arraste os quadradinhos para ajustar os cantos.';
@@ -597,12 +668,20 @@ export async function telaCampo(el, { id }, ctx) {
       <div class="cabos sugestoes-est" role="group" aria-label="Sugestões de nome">
         ${SUGESTOES_ESTRUTURA.map((t) => `<button type="button" data-sug="${esc(t)}" aria-pressed="${e.nome === t}">${esc(t)}</button>`).join('')}
       </div>`}
-      ${desenhandoEst ? '' : `<label class="ficha-obs">Observações
+      ${desenhandoEst ? '' : `<div class="girar-est" role="group" aria-label="Girar a estrutura">
+        <span>Girar</span>
+        <button type="button" class="btn" data-girar="-15" title="15° para a esquerda">⟲ 15°</button>
+        <button type="button" class="btn" data-girar="-1" title="1° para a esquerda">⟲ 1°</button>
+        <button type="button" class="btn" data-girar="1" title="1° para a direita">1° ⟳</button>
+        <button type="button" class="btn" data-girar="15" title="15° para a direita">15° ⟳</button>
+      </div>
+      <label class="ficha-obs">Observações
         <textarea id="e-obs" rows="2" placeholder="Ex.: 4 andares, iluminação só na frente">${esc(e.observacoes || '')}</textarea></label>`}
       <div class="linha-botoes">
         ${desenhandoEst
     ? `<button class="btn" id="e-desfazer" ${n ? '' : 'disabled'}>↶ Desfazer</button><button class="btn" id="e-cancelar">Cancelar</button>`
-    : '<button class="btn" id="e-continuar">+ Mais cantos</button><button class="btn perigo" id="e-excluir">Excluir estrutura</button>'}
+    : `<button class="btn" id="e-copiar">⧉ Copiar</button><button class="btn" id="e-mover">✥ Mover</button>
+       <button class="btn" id="e-continuar">+ Mais cantos</button><button class="btn perigo" id="e-excluir">Excluir</button>`}
       </div>`;
     const salvarSeValida = () => { if (es.est.pontos.length >= 3) salvarEstrutura(es.est); atualizarResumo(); };
     let tNome;
@@ -635,6 +714,26 @@ export async function telaCampo(el, { id }, ctx) {
       };
     } else {
       $('#e-continuar', ficha).onclick = () => { estAntes = es.est.pontos.map((x) => [...x]); desenhandoEst = true; selecionarEstrutura(es); };
+      const posicionar = (modo) => {
+        if (!String(es.est.nome || '').trim() && modo === 'copiar') { aviso('Dê um nome para a estrutura antes de copiar.', 'erro'); return; }
+        salvarSeValida();
+        posEst = { es, modo };
+        mapa.getContainer().classList.add('desenhando');
+        renderFicha();
+      };
+      $('#e-copiar', ficha).onclick = () => posicionar('copiar');
+      let tGiro;
+      $$('[data-girar]', ficha).forEach((b) => {
+        b.onclick = () => {
+          const pontos = girar(es.est.pontos, Number(b.dataset.girar));
+          // o centro fica no lugar; só confere se os cantos continuam perto (limite do GPS)
+          if (!pontos.every(([la, ln]) => pertoDeMim(la, ln))) { es.atualizar({ pontos: estBons.get(es.est.id) || es.est.pontos }); return; }
+          es.atualizar({ pontos });
+          estBons.set(es.est.id, pontos.map((x) => [...x]));
+          clearTimeout(tGiro); tGiro = setTimeout(salvarSeValida, 700);
+        };
+      });
+      $('#e-mover', ficha).onclick = () => posicionar('mover');
       $('#e-excluir', ficha).onclick = async () => {
         if (!await confirmar(`Excluir a estrutura "${nomeEstrutura(es.est)}"?`, 'Excluir')) return;
         apagarEstrutura(es);
@@ -642,7 +741,62 @@ export async function telaCampo(el, { id }, ctx) {
     }
   };
 
+  const renderFichaCota = () => {
+    const ct = cotaSel;
+    const c = ct.cota;
+    const n = c.pontos.length;
+    ficha.hidden = false;
+    if (desenhandoCota) {
+      ficha.innerHTML = `
+        <div class="ficha-alca"></div>
+        <div class="ficha-topo">
+          <div class="ficha-titulo">${svgCota(30, 16)}<b>Nova cota</b></div>
+          <span class="medida-cota">${n}/2 pontos</span>
+        </div>
+        <p class="ficha-dica">${n === 0
+    ? 'Toque no 1º ponto da medida no mapa (tocar num poste usa o centro dele).'
+    : 'Agora toque no 2º ponto da medida.'}</p>
+        <div class="linha-botoes"><button class="btn" id="c-cancelar">Cancelar</button></div>`;
+      $('#c-cancelar', ficha).onclick = () => apagarCota(ct);
+      return;
+    }
+    const mapaM = distanciaCota(c.pontos);
+    ficha.innerHTML = `
+      <div class="ficha-alca"></div>
+      <div class="ficha-topo">
+        <div class="ficha-titulo">${svgCota(30, 16)}<b>Cota</b></div>
+        <span class="medida-cota" id="c-medida">${esc(textoCota(c))}</span>
+        <button class="btn primario" id="c-pronto">Pronto</button>
+      </div>
+      <p class="ficha-dica">No mapa: ≈ ${mapaM.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m. Se mediu com a trena, informe abaixo: é essa medida que vai para o relatório. Arraste as pontas para ajustar.</p>
+      <label class="ficha-obs">Medida na trena (m)
+        <input id="c-trena" inputmode="decimal" autocomplete="off" placeholder="Ex.: 12,40" value="${c.medida_m ? String(c.medida_m).replace('.', ',') : ''}"></label>
+      <label class="ficha-obs">Observações
+        <textarea id="c-obs" rows="2" placeholder="Ex.: do poste até a esquina; largura da rua">${esc(c.observacoes || '')}</textarea></label>
+      <div class="linha-botoes"><button class="btn perigo" id="c-excluir">Excluir cota</button></div>`;
+    const salvar = () => { if (ct.cota.pontos.length === 2) { salvarCota(ct.cota); ct.salva = true; } };
+    let tT;
+    $('#c-trena', ficha).oninput = (ev) => {
+      const v = ev.target.value.replace(/\s/g, '').replace(',', '.');
+      const t = Number(v);
+      ct.atualizar({ medida_m: v && Number.isFinite(t) && t > 0 ? t : null });
+      $('#c-medida', ficha).textContent = textoCota(ct.cota);
+      clearTimeout(tT); tT = setTimeout(salvar, 800);
+    };
+    $('#c-trena', ficha).onblur = () => { clearTimeout(tT); salvar(); };
+    $('#c-trena', ficha).onkeydown = (ev) => { if (ev.key === 'Enter') ev.target.blur(); };
+    let tO;
+    $('#c-obs', ficha).oninput = (ev) => { ct.cota.observacoes = ev.target.value; clearTimeout(tO); tO = setTimeout(salvar, 800); };
+    $('#c-obs', ficha).onblur = () => { clearTimeout(tO); salvar(); };
+    $('#c-pronto', ficha).onclick = () => { salvar(); selecionarCota(null); };
+    $('#c-excluir', ficha).onclick = async () => {
+      if (!await confirmar(`Excluir a cota de ${textoCota(ct.cota)}?`, 'Excluir')) return;
+      apagarCota(ct);
+    };
+  };
+
   const renderFicha = () => {
+    if (cotaSel) { renderFichaCota(); return; }
     if (estSel) { renderFichaEstrutura(); return; }
     if (redeSel) { renderFichaRede(); return; }
     if (!selecionado) { ficha.hidden = true; return; }
@@ -808,6 +962,65 @@ export async function telaCampo(el, { id }, ctx) {
     renderFotos();
   };
 
+  function apagarCota(ct) {
+    if (ct.salva) excluirCota(ct.cota);
+    ct.remover();
+    cotas.delete(ct.cota.id);
+    if (cotaSel === ct) cotaSel = null;
+    desenhandoCota = false;
+    mapa.getContainer().classList.remove('desenhando');
+    el.querySelector('.tela-campo').classList.toggle('com-ficha', !!(selecionado || redeSel || estSel));
+    renderFicha();
+    atualizarResumo();
+  }
+
+  function selecionarCota(ct) {
+    const antiga = cotaSel;
+    if (antiga && antiga !== ct) {
+      cotaSel = null;
+      if (antiga.cota.pontos.length < 2) apagarCota(antiga);
+      else { salvarCota(antiga.cota); antiga.salva = true; antiga.selecionar(false); }
+    }
+    if (ct) {
+      if (posEst) { posEst = null; }
+      if (estSel) selecionarEstrutura(null);
+      if (redeSel) { if (desenhando) concluirRede(); else selecionarRede(null); }
+      if (selecionado) selecionar(null);
+    }
+    cotaSel = ct;
+    if (ct) ct.selecionar(true); else desenhandoCota = false;
+    mapa.getContainer().classList.toggle('desenhando', desenhandoCota && !!ct);
+    el.querySelector('.tela-campo').classList.toggle('com-ficha', !!(ct || estSel || redeSel || selecionado));
+    renderFicha();
+  }
+
+  function iniciarCota() {
+    desenhandoCota = true;
+    selecionarCota(criarCota({ id: novoId(), tarefa_id: id, pontos: [], medida_m: null, observacoes: '' }));
+    if (gps.ultima) {
+      seguir = false;
+      mapa.setView(gps.ultima.latlng, Math.max(mapa.getZoom(), 19), { animate: false });
+      mapa.panBy([0, mapa.getSize().y * 0.22], { animate: false });
+    }
+  }
+
+  function adicionarPontoCota(ll) {
+    if (!cotaSel || !desenhandoCota) return;
+    if (!pertoDeMim(ll[0], ll[1])) return;
+    cotaSel.adicionarPonto(ll);
+    cotaBons.set(cotaSel.cota.id, cotaSel.cota.pontos.map((x) => [...x]));
+    if (cotaSel.cota.pontos.length === 2) {
+      desenhandoCota = false;
+      mapa.getContainer().classList.remove('desenhando');
+      salvarCota(cotaSel.cota);
+      cotaSel.salva = true;
+      aviso(`Cota: ${textoCota(cotaSel.cota)}. Se mediu com trena, informe na ficha.`, 'ok');
+      atualizarResumo();
+    }
+    renderFicha();
+    if (!desenhandoCota) setTimeout(() => $('#c-trena', ficha)?.focus(), 50);
+  }
+
   function apagarEstrutura(es) {
     excluirEstrutura(es.est);
     es.remover();
@@ -821,6 +1034,8 @@ export async function telaCampo(el, { id }, ctx) {
   }
 
   function selecionarEstrutura(es) {
+    if (es && cotaSel) selecionarCota(null);
+    if (posEst && posEst.es !== es) { posEst = null; mapa.getContainer().classList.remove('desenhando'); }
     if (estSel && estSel !== es) {
       const antiga = estSel;
       if (antiga.est.pontos.length < 3) { estSel = null; apagarEstrutura(antiga); } else { salvarEstrutura(antiga.est); antiga.selecionar(false); }
@@ -830,10 +1045,10 @@ export async function telaCampo(el, { id }, ctx) {
     estSel = es;
     if (es) es.selecionar(true); else desenhandoEst = false;
     if (es && !desenhandoEst && es.est.pontos.length) {
-      const ll = L.latLng(es.centro());
-      const y = mapa.latLngToContainerPoint(ll).y;
-      const alvo = mapa.getSize().y * 0.25;
-      if (Math.abs(y - alvo) > 20) mapa.panBy([0, y - alvo], { animate: true });
+      const pt = mapa.latLngToContainerPoint(L.latLng(es.centro()));
+      const tam = mapa.getSize();
+      const dx = pt.x - tam.x / 2; const dy = pt.y - tam.y * 0.25;
+      if (Math.abs(dx) > 20 || Math.abs(dy) > 20) mapa.panBy([dx, dy], { animate: true });
     }
     mapa.getContainer().classList.toggle('desenhando', (desenhandoEst && !!es) || (desenhando && !!redeSel));
     el.querySelector('.tela-campo').classList.toggle('com-ficha', !!(es || redeSel || selecionado));
@@ -850,6 +1065,29 @@ export async function telaCampo(el, { id }, ctx) {
     return true;
   }
 
+  function posicionarEst(ll) {
+    const { es, modo } = posEst;
+    if (!pertoDeMim(ll[0], ll[1])) return;
+    const pontos = levarPara(es.est.pontos, ll);
+    posEst = null;
+    mapa.getContainer().classList.remove('desenhando');
+    if (modo === 'mover') {
+      es.atualizar({ pontos });
+      estBons.set(es.est.id, pontos.map((x) => [...x]));
+      salvarEstrutura(es.est);
+      aviso(`Estrutura movida: ${nomeEstrutura(es.est)}.`, 'ok');
+      renderFicha();
+      return;
+    }
+    const nova = criarEstrutura({
+      id: novoId(), tarefa_id: id, nome: proximoNome(es.est.nome), pontos, observacoes: es.est.observacoes || '',
+    });
+    salvarEstrutura(nova.est);
+    atualizarResumo();
+    selecionarEstrutura(nova);
+    aviso(`Cópia criada: ${nomeEstrutura(nova.est)}. Confira o nome e ajuste os cantos se precisar.`, 'ok');
+  }
+
   function adicionarVerticeEst(ll) {
     if (!estSel) return;
     if (!pertoDeMim(ll[0], ll[1])) return;
@@ -861,6 +1099,7 @@ export async function telaCampo(el, { id }, ctx) {
   }
 
   function iniciarEstrutura() {
+    if (cotaSel) selecionarCota(null);
     if (redeSel) { if (desenhando) concluirRede(); else selecionarRede(null); }
     selecionar(null);
     estAntes = [];
@@ -907,6 +1146,7 @@ export async function telaCampo(el, { id }, ctx) {
 
   function selecionarRede(rd) {
     if (rd && estSel) selecionarEstrutura(null);
+    if (rd && cotaSel) selecionarCota(null);
     if (redeSel && redeSel !== rd) redeSel.selecionar(false);
     if (rd && selecionado) { selecionado.selecionar(false); salvarPonto(selecionado.ponto); selecionado = null; }
     redeSel = rd;
@@ -967,6 +1207,7 @@ export async function telaCampo(el, { id }, ctx) {
 
   function selecionar(s) {
     if (s && estSel) selecionarEstrutura(null);
+    if (s && cotaSel) selecionarCota(null);
     if (s && redeSel) { redeSel.selecionar(false); redeSel = null; desenhando = false; }
     if (selecionado && selecionado !== s) {
       selecionado.selecionar(false);
@@ -1010,6 +1251,9 @@ export async function telaCampo(el, { id }, ctx) {
 
   mapa.on('click', (e) => {
     if (travada) { aviso('Demanda entregue: não dá para alterar. Para mudar algo, peça ao líder para devolver.'); return; }
+    if (desenhandoCota) { adicionarPontoCota([e.latlng.lat, e.latlng.lng]); return; }
+    if (cotaSel) { selecionarCota(null); return; }
+    if (posEst) { posicionarEst([e.latlng.lat, e.latlng.lng]); return; }
     if (desenhandoEst) { adicionarVerticeEst([e.latlng.lat, e.latlng.lng]); return; }
     if (estSel) { fecharEstrutura(); return; }
     if (desenhando) { adicionarVertice([e.latlng.lat, e.latlng.lng]); return; }
@@ -1020,6 +1264,7 @@ export async function telaCampo(el, { id }, ctx) {
   });
   $('#b-rede', el).onclick = () => iniciarRede();
   $('#b-estrutura', el).onclick = () => iniciarEstrutura();
+  $('#b-cota', el).onclick = () => iniciarCota();
   $('#b-terminei', el).onclick = () => {
     const metros = [...redes.values()].reduce((t, r) => t + metragemRede(r.rede), 0);
     const semPlaqueta = [...simbolos.values()].filter((s) => !s.ponto.plaqueta).length;
@@ -1038,6 +1283,7 @@ export async function telaCampo(el, { id }, ctx) {
       if (selecionado) selecionar(null);
       if (redeSel) selecionarRede(null);
       if (estSel) selecionarEstrutura(null);
+      if (cotaSel) selecionarCota(null);
       await finalizarTarefa(id, obs);
       tarefa.finalizada_em = new Date().toISOString();
       tarefa.finalizacao_obs = obs;
@@ -1075,6 +1321,7 @@ export async function telaCampo(el, { id }, ctx) {
     if (selecionado) salvarPonto(selecionado.ponto);
     if (redeSel && redeSel.rede.pontos.length >= 2) salvarRede(redeSel.rede);
     if (estSel && estSel.est.pontos.length >= 3) salvarEstrutura(estSel.est);
+    if (cotaSel && cotaSel.cota.pontos.length === 2) salvarCota(cotaSel.cota);
     pararFila();
     gps.parar();
     urlsLocais.forEach((u) => URL.revokeObjectURL(u));

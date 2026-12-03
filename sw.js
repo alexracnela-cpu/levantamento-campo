@@ -1,7 +1,7 @@
 // Service worker do RondaLuz: app funciona sem internet e guarda os pedaços de mapa já vistos.
 // Ao mudar qualquer arquivo do app, aumente a VERSAO para os celulares baixarem a nova.
 
-const VERSAO = 'v31.5';
+const VERSAO = 'v31.6';
 const APP = `rondaluz-app-${VERSAO}`;
 const MAPAS = 'rondaluz-mapas';
 const MAX_PEDACOS = 4000;
@@ -30,6 +30,7 @@ const ARQUIVOS = [
   './js/util.js',
   './js/rede.js',
   './js/estrutura.js',
+  './js/cota.js',
   './js/relatorio.js',
   './js/avisos.js',
   './js/tema.js',

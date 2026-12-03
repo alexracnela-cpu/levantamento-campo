@@ -9,6 +9,7 @@ import { montarRelatorio } from './relatorio.js';
 import {
   EstruturaNoMapa, nomeEstrutura, formatarArea, svgEstrutura, areaM2,
 } from './estrutura.js';
+import { CotaNoMapa, textoCota, svgCota } from './cota.js';
 import {
   RedeNoMapa, TIPOS, SITUACOES, svgLinha, legendaRede, metragemRede, formatarMetros,
 } from './rede.js';
@@ -351,6 +352,8 @@ export async function telaTarefaLider(el, { id }, ctx) {
       <div id="redes" class="resumo-redes"></div>
       <h3 class="titulo-secao">Estruturas <span id="n-est" class="contador">0</span></h3>
       <div id="estruturas" class="resumo-redes"></div>
+      <h3 class="titulo-secao">Cotas <span id="n-cot" class="contador">0</span></h3>
+      <div id="cotas" class="resumo-redes"></div>
       <h3 class="titulo-secao">Pontos levantados <span id="n-pontos" class="contador">0</span></h3>
       <ol id="pontos" class="lista-pontos"></ol>
       <div class="zona-perigo"><button class="btn perigo" id="b-excluir">Excluir demanda</button></div>
@@ -434,6 +437,8 @@ export async function telaTarefaLider(el, { id }, ctx) {
   const linhasRede = new Map();
   const formasEst = new Map();
   let estruturas = [];
+  let cotas = [];
+  const formasCota = new Map();
   let redes = [];
   let pontos = [];
   let fotos = [];
@@ -471,6 +476,25 @@ export async function telaTarefaLider(el, { id }, ctx) {
     $('#redes', el).innerHTML = linhas.length ? `<ul>${linhas.join('')}</ul>${legendaRede()}` : '<p class="dica">Nenhuma rede desenhada ainda.</p>';
   };
 
+  const renderCotas = () => {
+    const vivas = new Set(cotas.map((c) => c.id));
+    formasCota.forEach((f, cid) => { if (!vivas.has(cid)) { f.remover(); formasCota.delete(cid); } });
+    cotas.forEach((c) => {
+      const f = formasCota.get(c.id);
+      if (f) f.atualizar(c);
+      else {
+        formasCota.set(c.id, new CotaNoMapa(mapa, c, {
+          aoTocar: (alvo) => { formasCota.forEach((x) => x.selecionar(x === alvo)); mapa.fitBounds(alvo.linha.getBounds(), { padding: [80, 80], maxZoom: 20 }); },
+        }));
+      }
+    });
+    $('#n-cot', el).textContent = cotas.length;
+    $('#cotas', el).innerHTML = cotas.length
+      ? `<ul>${cotas.map((c, i) => `<li data-cota="${c.id}" class="item-est">${svgCota()} <span>Cota ${i + 1}${c.observacoes ? `<small> · ${esc(c.observacoes)}</small>` : ''}</span> <b>${esc(textoCota(c))}</b></li>`).join('')}</ul>`
+      : '<p class="dica">Nenhuma cota.</p>';
+    $$('[data-cota]', el).forEach((li) => { li.onclick = () => { const f = formasCota.get(li.dataset.cota); f?.aoTocar(f); }; });
+  };
+
   const renderEstruturas = () => {
     const vivas = new Set(estruturas.map((e) => e.id));
     formasEst.forEach((f, eid) => { if (!vivas.has(eid)) { f.remover(); formasEst.delete(eid); } });
@@ -492,6 +516,7 @@ export async function telaTarefaLider(el, { id }, ctx) {
 
   const render = () => {
     renderEstruturas();
+    renderCotas();
     renderRedes();
     const vivos = new Set(pontos.map((p) => p.id));
     simbolos.forEach((s, pid) => { if (!vivos.has(pid)) { s.remover(); simbolos.delete(pid); } });
@@ -527,7 +552,7 @@ export async function telaTarefaLider(el, { id }, ctx) {
 
   const carregar = async () => {
     try {
-      [pontos, fotos, redes, estruturas] = await Promise.all([api.pontos(id), api.fotos(id), api.redes(id).catch(() => []), api.estruturas(id).catch(() => [])]);
+      [pontos, fotos, redes, estruturas, cotas] = await Promise.all([api.pontos(id), api.fotos(id), api.redes(id).catch(() => []), api.estruturas(id).catch(() => []), api.cotas(id).catch(() => [])]);
       const faltando = fotos.map((f) => f.path).filter((p) => !urls[p]);
       if (faltando.length) Object.assign(urls, await api.urlsFotos(faltando));
       if (idsConhecidos) {
@@ -548,7 +573,7 @@ export async function telaTarefaLider(el, { id }, ctx) {
     if (janela) janela.document.write('<p style="font:16px Arial;padding:24px;color:#003c78">Gerando o relatório…</p>');
     try {
       const novas = fotos.length ? await api.urlsFotos(fotos.map((f) => f.path)) : {};
-      const html = await montarRelatorio({ tarefa, equipe, pontos, fotos, urls: { ...urls, ...novas }, redes, estruturas });
+      const html = await montarRelatorio({ tarefa, equipe, pontos, fotos, urls: { ...urls, ...novas }, redes, estruturas, cotas });
       if (janela && !janela.closed) {
         janela.document.open();
         janela.document.write(html);
@@ -575,6 +600,7 @@ export async function telaTarefaLider(el, { id }, ctx) {
     { tabela: 'fotos', filtro: `tarefa_id=eq.${id}` },
     { tabela: 'redes', filtro: `tarefa_id=eq.${id}` },
     { tabela: 'estruturas', filtro: `tarefa_id=eq.${id}` },
+    { tabela: 'cotas', filtro: `tarefa_id=eq.${id}` },
     { tabela: 'tarefas', filtro: `id=eq.${id}` },
   ], (tabela, p) => {
     if (tabela === 'tarefas' && p.new && p.new.id) { tarefa = { ...tarefa, ...p.new }; preencher(); return; }

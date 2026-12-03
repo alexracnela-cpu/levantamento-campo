@@ -45,6 +45,38 @@ export function centroDe(pontos) {
   return [pontos.reduce((t, p) => t + p[0], 0) / n, pontos.reduce((t, p) => t + p[1], 0) / n];
 }
 
+// nome da cópia: número no fim sobe (Quadra 12 → Quadra 13, Bloco 09 → Bloco 10),
+// uma letra sozinha no fim vai para a seguinte (Bloco A → Bloco B); senão fica o mesmo nome
+export function proximoNome(nome) {
+  const t = String(nome || '').trim();
+  const num = t.match(/^(.*?)(\d+)$/);
+  if (num) {
+    const n = String(Number(num[2]) + 1).padStart(num[2].length, '0');
+    return num[1] + n;
+  }
+  const letra = t.match(/^(.*\s)([A-Ya-y])$/);
+  if (letra) return letra[1] + String.fromCharCode(letra[2].charCodeAt(0) + 1);
+  return t;
+}
+
+// mesma forma com o centro levado para outro lugar
+export function levarPara(pontos, [lat, lng]) {
+  const [cla, cln] = centroDe(pontos);
+  return pontos.map(([la, ln]) => [la + (lat - cla), ln + (lng - cln)]);
+}
+
+// gira em torno do centro (graus; positivo = sentido horário, como no mapa)
+export function girar(pontos, graus) {
+  const [cla, cln] = centroDe(pontos);
+  const kx = 111320 * Math.cos((cla * Math.PI) / 180); const ky = 110540;
+  const a = (-graus * Math.PI) / 180;
+  const c = Math.cos(a); const s = Math.sin(a);
+  return pontos.map(([la, ln]) => {
+    const x = (ln - cln) * kx; const y = (la - cla) * ky;
+    return [cla + (x * s + y * c) / ky, cln + (x * c - y * s) / kx];
+  });
+}
+
 export function svgEstrutura(largura = 26, altura = 16) {
   return `<svg width="${largura}" height="${altura}" viewBox="0 0 26 16" aria-hidden="true"><polygon points="2,14 4,3 16,1 24,6 22,14" fill="${COR_ESTRUTURA}" fill-opacity=".18" stroke="${COR_ESTRUTURA}" stroke-width="2"/></svg>`;
 }

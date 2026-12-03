@@ -689,3 +689,19 @@ label.check input, .tabela-uso input[type=checkbox] { width: 18px; height: 18px;
 .item-est { cursor: pointer; }
 .item-est small { color: var(--suave); }
 .sugestoes-est button { flex: 0 0 auto; min-height: 36px; padding: 4px 14px; border-radius: 18px; }
+
+/* Cota (linha de medida com nome da medida) */
+.ponta-cota { background: none; border: 0; }
+.ponta-cota i { position: absolute; left: -1.25px; top: -9px; width: 2.5px; height: 18px; background: #00796b; transform: rotate(var(--ang, 90deg)); transform-origin: 50% 50%; border-radius: 1px; }
+.rotulo-cota { background: none; border: 0; }
+.rotulo-cota span { position: absolute; left: 0; top: 0; white-space: nowrap; padding: 1px 7px; border-radius: 9px; background: rgba(255,255,255,.94); color: #00594f; border: 1.5px solid #00796b; font: 700 .76rem var(--corpo); box-shadow: 0 1px 3px rgba(0,0,0,.25); cursor: pointer; }
+.rotulo-cota.ativo span { background: #00796b; color: #fff; }
+.vertice-cota { border-color: #00796b !important; }
+.medida-cota { margin-left: auto; margin-right: 8px; font-weight: 700; color: #00796b; white-space: nowrap; }
+.tema-escuro .rotulo-cota span { background: rgba(8,28,26,.92); color: #7fe0d2; border-color: #4fc3b4; }
+.tema-escuro .rotulo-cota.ativo span { background: #00796b; color: #fff; }
+.tema-escuro .medida-cota { color: #7fe0d2; }
+.tela-campo.travada #b-cota { display: none; }
+.girar-est { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+.girar-est > span { font-weight: 600; color: var(--suave); margin-right: 4px; }
+.girar-est .btn { min-height: 38px; padding: 4px 10px; font-size: .9rem; }

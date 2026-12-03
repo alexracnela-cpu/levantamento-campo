@@ -119,6 +119,35 @@ export async function excluirEstrutura(est) {
   sincronizar();
 }
 
+export async function salvarCota(cota) {
+  const t = Number(cota.medida_m);
+  const registro = {
+    id: cota.id,
+    tarefa_id: cota.tarefa_id,
+    pontos: cota.pontos,
+    medida_m: cota.medida_m === '' || cota.medida_m === null || cota.medida_m === undefined || !Number.isFinite(t) || t <= 0 ? null : t,
+    observacoes: cota.observacoes || '',
+  };
+  await local.gravar('fila', { id: cota.id, tipo: 'cota', dados: registro, em: Date.now() });
+  const k = `cotas:${cota.tarefa_id}`;
+  const lista = (await local.cacheLer(k)) || [];
+  const i = lista.findIndex((x) => x.id === cota.id);
+  if (i >= 0) lista[i] = { ...lista[i], ...registro };
+  else lista.push(registro);
+  await local.cacheGravar(k, lista);
+  await avisar();
+  sincronizar();
+}
+
+export async function excluirCota(cota) {
+  await local.gravar('fila', { id: cota.id, tipo: 'excluir_cota', dados: { id: cota.id, tarefa_id: cota.tarefa_id }, em: Date.now() });
+  const k = `cotas:${cota.tarefa_id}`;
+  const lista = (await local.cacheLer(k)) || [];
+  await local.cacheGravar(k, lista.filter((r) => r.id !== cota.id));
+  await avisar();
+  sincronizar();
+}
+
 // O motoqueiro avisa que terminou. Vai para o fim da fila: só sobe depois dos pontos.
 export async function finalizarTarefa(tarefaId, obs) {
   await local.gravar('fila', { id: `finalizar:${tarefaId}`, tipo: 'finalizar', dados: { tarefa_id: tarefaId, obs: obs || '' }, em: Date.now() });
@@ -188,6 +217,12 @@ export async function sincronizar() {
       } else if (item.tipo === 'excluir_estrutura') {
         const { error } = await sb.from('estruturas').delete().eq('id', item.id);
         if (error) throw error;
+      } else if (item.tipo === 'cota') {
+        const { error } = await sb.from('cotas').upsert(item.dados, { onConflict: 'id' });
+        if (error) throw error;
+      } else if (item.tipo === 'excluir_cota') {
+        const { error } = await sb.from('cotas').delete().eq('id', item.id);
+        if (error) throw error;
       } else if (item.tipo === 'excluir_rede') {
         const { error } = await sb.from('redes').delete().eq('id', item.id);
         if (error) throw error;
@@ -196,6 +231,10 @@ export async function sincronizar() {
         if (fotos?.length) await sb.storage.from('fotos').remove(fotos.map((f) => f.path));
         const { error } = await sb.from('pontos').delete().eq('id', item.id);
         if (error) throw error;
+      } else {
+        // tipo que esta versão não conhece (ex.: depois de voltar versão): fica guardado, não se perde
+        console.warn('Fila: tipo desconhecido, mantido para uma versão que saiba enviar:', item.tipo);
+        continue;
       }
       // só apaga da fila se ninguém alterou o ponto enquanto enviava
       const atual = await local.pegar('fila', item.id);

@@ -15,6 +15,9 @@ import {
 import {
   COR_ESTRUTURA, nomeEstrutura, areaM2, perimetroM, formatarArea, centroDe, svgEstrutura,
 } from './estrutura.js';
+import {
+  COR_COTA, textoCota, distanciaCota, temTrena, svgCota,
+} from './cota.js';
 
 const STATUS_TXT = { pendente: 'Pendente', em_andamento: 'Em andamento', concluido: 'Concluído' };
 const AZUL = '#003c78';
@@ -82,8 +85,8 @@ const FOLHA_MAX_M = 140; // maior lado de uma folha ampliada, em metros
 const FOLHA_MAX_PONTOS = 14;
 const JUNTA_M = 40; // pontos a menos disso ficam na mesma folha
 
-export function folhasDoCroqui({ pontos, redes = [], estruturas = [] }) {
-  const todosLL = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
+export function folhasDoCroqui({ pontos, redes = [], estruturas = [], cotas = [] }) {
+  const todosLL = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || []), ...cotas.flatMap((c) => c.pontos || [])];
   if (!todosLL.length) return [];
   const lat0 = todosLL[0][0];
   const kx = 111320 * Math.cos((lat0 * Math.PI) / 180); const ky = 110540;
@@ -91,6 +94,7 @@ export function folhasDoCroqui({ pontos, redes = [], estruturas = [] }) {
   const itens = [
     ...pontos.map((p) => ({ pts: [[p.lat, p.lng]], ponto: true })),
     ...estruturas.filter((e) => (e.pontos || []).length).map((e) => ({ pts: e.pontos })),
+    ...cotas.filter((c) => (c.pontos || []).length === 2).map((c) => ({ pts: c.pontos })),
   ].map((it) => ({ ...it, xy: it.pts.map(m) }));
   if (!itens.length) return [];
   const caixa = (lista) => {
@@ -139,10 +143,11 @@ export function folhasDoCroqui({ pontos, redes = [], estruturas = [] }) {
 
 // opcoes.croqui = true: enquadra só pontos e rede, fundo bem claro, traços grossos,
 // metragem de cada trecho e plaqueta ao lado do número (para usar de croqui no AutoCAD).
-export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W = 1600, H = 1000, opcoes = {}) {
+export async function mapaEstatico({ area, pontos, redes, estruturas = [], cotas = [] }, W = 1600, H = 1000, opcoes = {}) {
   const croqui = !!opcoes.croqui;
   const K = croqui ? W / 1600 : 1; // escala dos traços e textos
-  const desenho = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
+  cotas = cotas.filter((c) => (c.pontos || []).length === 2);
+  const desenho = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || []), ...cotas.flatMap((c) => c.pontos)];
   const quadro = opcoes.quadro || null; // [norte, sul, leste, oeste] de uma folha ampliada
   const todos = quadro ? [[quadro[0], quadro[3]], [quadro[1], quadro[2]]]
     : (croqui && desenho.length ? desenho : [...(area || []), ...desenho]);
@@ -272,6 +277,23 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     });
   });
 
+  // cotas: linha fina com traços inclinados nas pontas (como a cota arquitetônica do AutoCAD)
+  const linhasCota = cotas.map((c, ci) => {
+    const [x1, y1] = P(...c.pontos[0]); const [x2, y2] = P(...c.pontos[1]);
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    g.setLineDash([]); g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2);
+    g.lineWidth = (croqui ? 2.6 : 2) * K; g.strokeStyle = COR_COTA; g.stroke();
+    const tk = (croqui ? 11 : 8) * K;
+    [[x1, y1], [x2, y2]].forEach(([x, y]) => {
+      const a = ang + Math.PI / 4;
+      g.beginPath(); g.moveTo(x - Math.cos(a) * tk, y - Math.sin(a) * tk); g.lineTo(x + Math.cos(a) * tk, y + Math.sin(a) * tk);
+      g.lineWidth = (croqui ? 3.2 : 2.4) * K; g.stroke();
+    });
+    g.lineCap = 'butt';
+    return { c, ci, x1, y1, x2, y2, ang, L: Math.hypot(x2 - x1, y2 - y1) };
+  });
+
   // ---- rótulos sem sobreposição: cada rótulo procura um lugar livre ----
   const ocupados = [];
   const livre = (q) => q.x0 >= 4 && q.y0 >= 4 && q.x1 <= W - 4 && q.y1 <= H - 4 && !ocupados.some((o) => cruza(o, q));
@@ -309,6 +331,16 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     }
   });
 
+  // nada em cima da linha de cota
+  linhasCota.forEach((lc) => {
+    const n = Math.max(1, Math.ceil(lc.L / (12 * K))); const r2 = 5 * K;
+    for (let k = 0; k <= n; k++) {
+      const cx = lc.x1 + ((lc.x2 - lc.x1) * k) / n; const cy = lc.y1 + ((lc.y2 - lc.y1) * k) / n;
+      if (cx < -20 || cy < -20 || cx > W + 20 || cy > H + 20) continue;
+      ocupados.push({ x0: cx - r2, y0: cy - r2, x1: cx + r2, y1: cy + r2, cota: lc.ci });
+    }
+  });
+
   // quadros das folhas ampliadas (só no croqui geral)
   if (geral) {
     opcoes.folhas.forEach((f) => {
@@ -316,10 +348,13 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
       g.setLineDash([18 * K, 10 * K]); g.lineWidth = 3.5 * K; g.strokeStyle = '#c0392b';
       g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.setLineDash([]);
       const t = 46 * K;
-      g.fillStyle = '#c0392b'; g.fillRect(x0, y0 - t, t, t);
+      // etiqueta da letra sempre dentro da imagem (quadro encostado na borda não corta a letra)
+      const lx = Math.min(Math.max(x0, 4 * K), W - t - 4 * K);
+      const ly = Math.min(Math.max(y0 - t, 4 * K), H - t - 4 * K);
+      g.fillStyle = '#c0392b'; g.fillRect(lx, ly, t, t);
       g.fillStyle = '#fff'; g.font = `bold ${Math.round(32 * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(f.letra, x0 + t / 2, y0 - t / 2 + 1);
-      ocupados.push({ x0, y0: y0 - t, x1: x0 + t, y1: y0 });
+      g.fillText(f.letra, lx + t / 2, ly + t / 2 + 1);
+      ocupados.push({ x0: lx, y0: ly, x1: lx + t, y1: ly + t });
     });
   }
 
@@ -391,6 +426,34 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     rotRede.push({ ...r, ...melhor, tw, th });
   });
 
+  // medidas das cotas: ao longo da linha, do lado mais livre (no croqui geral e no mapa geral ficam só as linhas)
+  const rotCota = [];
+  if (croqui && !geral) {
+    linhasCota.forEach((lc) => {
+      const txt = textoCota(lc.c);
+      g.font = `bold ${Math.round(19 * K)}px Arial`;
+      const tw = g.measureText(txt).width + 12 * K; const th = 26 * K;
+      let a = lc.ang; if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
+      let melhor = null;
+      for (const t of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        for (const k of [1, -1, 2, -2, 3, -3]) {
+          const dy = Math.sign(k) * (th / 2 + 16 * K + (Math.abs(k) - 1) * (th + 8 * K));
+          const ax = lc.x1 + (lc.x2 - lc.x1) * t; const ay = lc.y1 + (lc.y2 - lc.y1) * t;
+          const mx = ax - Math.sin(a) * dy; const my = ay + Math.cos(a) * dy;
+          const q = caixaGirada(mx, my, tw, th, a);
+          // a própria linha não conta: o rótulo é paralelo a ela e já fica afastado
+          const custo = ocupados.reduce((t, o) => t + (o.cota === lc.ci ? 0 : areaCruzada(o, q)), 0) * 4
+            + (q.x0 < 0 || q.y0 < 0 || q.x1 > W || q.y1 > H ? 1e9 : 0) + Math.abs(k) * 0.01;
+          if (!melhor || custo < melhor.custo) melhor = { mx, my, a, q, custo, ax, ay, longe: Math.abs(k) > 1 };
+          if (custo < 1) break;
+        }
+        if (melhor.custo < 1) break;
+      }
+      ocupados.push(melhor.q);
+      rotCota.push({ ...melhor, txt, tw, th, trena: temTrena(lc.c) });
+    });
+  }
+
   // nomes das estruturas
   const rotEst = rotulosEst.filter((r) => r.x > 0 && r.y > 0 && r.x < W && r.y < H).map((r) => {
     g.font = `bold ${Math.round((croqui ? 22 : 16) * K)}px Arial`;
@@ -425,6 +488,18 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     g.beginPath(); g.rect(-r.tw / 2, -r.th / 2, r.tw, r.th); g.fill(); g.stroke();
     g.fillStyle = '#1d2433';
     r.linhas.forEach((l, k) => { g.font = `${k ? '' : 'bold '}${Math.round((k ? 18 : 20) * K)}px Arial`; g.fillText(l, 0, -r.th / 2 + (4 + 11 + k * 22) * K + 1); });
+    g.restore();
+  });
+  rotCota.forEach((r) => {
+    if (r.longe) {
+      g.beginPath(); g.moveTo(r.ax, r.ay); g.lineTo(r.mx, r.my); g.setLineDash([5 * K, 4 * K]);
+      g.lineWidth = 1.3 * K; g.strokeStyle = COR_COTA; g.stroke(); g.setLineDash([]);
+    }
+    g.save(); g.translate(r.mx, r.my); g.rotate(r.a);
+    g.fillStyle = 'rgba(255,255,255,.95)'; g.strokeStyle = COR_COTA; g.lineWidth = 1.6 * K;
+    g.beginPath(); g.rect(-r.tw / 2, -r.th / 2, r.tw, r.th); g.fill(); g.stroke();
+    g.font = `bold ${Math.round(19 * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#00594f'; g.fillText(r.txt, 0, 1);
     g.restore();
   });
   marcas.forEach(({ v, bx, by, pl, txtPl, lp }) => {
@@ -491,16 +566,17 @@ function linhaRede(tipo, situacao) {
   return `<svg width="38" height="10"><line x1="1" y1="5" x2="37" y2="5" stroke="${CORES[situacao]}" stroke-width="4" ${tipo === 'primaria' ? 'stroke-dasharray="8 5"' : ''}/></svg>`;
 }
 
-export async function montarRelatorio({ tarefa, equipe, pontos, fotos, urls, redes, estruturas = [] }) {
+export async function montarRelatorio({ tarefa, equipe, pontos, fotos, urls, redes, estruturas = [], cotas = [] }) {
+  cotas = cotas.filter((c) => (c.pontos || []).length === 2);
   const moto = equipe.find((m) => m.id === tarefa.motoqueiro_id);
   const lider = equipe.find((m) => m.id === tarefa.criado_por);
   const previa = tarefa.status !== 'concluido';
   const agora = new Date();
   const logo = await logoEmbutida();
-  const mapa = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas });
+  const mapa = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas, cotas });
   // croqui: uma página só, ou uma geral com quadros + uma página ampliada por quadro
-  const temDesenho = pontos.length || redes.length || estruturas.length;
-  const folhas = temDesenho ? folhasDoCroqui({ pontos, redes, estruturas }) : [];
+  const temDesenho = pontos.length || redes.length || estruturas.length || cotas.length;
+  const folhas = temDesenho ? folhasDoCroqui({ pontos, redes, estruturas, cotas }) : [];
   const alturaPara = (d) => {
     // formato da imagem acompanha o desenho: deitado, quadrado ou em pé
     const la = d.map((x) => x[0]); const ln = d.map((x) => x[1]);
@@ -510,12 +586,12 @@ export async function montarRelatorio({ tarefa, equipe, pontos, fotos, urls, red
   };
   const croquis = [];
   if (temDesenho) {
-    const d = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
-    const geral = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas }, 2400, alturaPara(d), { croqui: true, folhas });
+    const d = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || []), ...cotas.flatMap((c) => c.pontos)];
+    const geral = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas, cotas }, 2400, alturaPara(d), { croqui: true, folhas });
     if (geral) croquis.push({ ...geral, titulo: folhas.length ? 'Croqui geral' : 'Croqui do levantamento', geral: true });
     for (const f of folhas) {
       const q = f.quadro;
-      const img = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas }, 2400, alturaPara([[q[0], q[3]], [q[1], q[2]]]), { croqui: true, quadro: q });
+      const img = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas, cotas }, 2400, alturaPara([[q[0], q[3]], [q[1], q[2]]]), { croqui: true, quadro: q });
       if (img) croquis.push({ ...img, titulo: `Croqui — quadro ${f.letra}`, letra: f.letra });
     }
   }
@@ -638,13 +714,14 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
     ${pontos.length ? '' : `<span>${svgPontoPequeno({})} Ponto (em escala real)</span>`}
     <span><i class="num">1</i> Número do ponto</span>
     ${estruturas.length ? `<span>${svgEstrutura(26, 14)} Estrutura (nome e área)</span>` : ''}
+    ${cotas.length ? `<span>${svgCota(26, 14)} Cota (medida; "≈" = medida pelo mapa)</span>` : ''}
     ${Object.keys(TIPOS).map((t) => Object.keys(SITUACOES).map((sit) => `<span>${linhaRede(t, sit)} ${TIPOS[t]} ${SITUACOES[sit].toLowerCase()}</span>`).join('')).join('')}
   </div>
 
   ${croquis.map((c) => `<section class="pag-croqui">
     <h2>${c.titulo}</h2>
     <p class="dica-croqui">${c.geral
-    ? `Desenho ampliado só dos pontos, da rede e das estruturas, para servir de base no AutoCAD. ${folhas.length ? '' : 'T = trecho de rede, com a metragem.'}${folhas.length ? ` Como são muitos pontos, o desenho foi dividido em ${folhas.length} quadros (${folhas.map((f) => f.letra).join(', ')}); cada quadro está ampliado numa página, com plaqueta, metragem e tipo de rede.` : ''}`
+    ? `Desenho ampliado só dos pontos, da rede, das estruturas e das cotas, para servir de base no AutoCAD. ${folhas.length ? '' : 'T = trecho de rede, com a metragem.'}${folhas.length ? ` Como são muitos pontos, o desenho foi dividido em ${folhas.length} quadros (${folhas.map((f) => f.letra).join(', ')}); cada quadro está ampliado numa página, com plaqueta, metragem e tipo de rede.` : ''}`
     : `Ampliação do quadro ${c.letra} do croqui geral. Os números são os mesmos da tabela de pontos.`}${c.ampliou ? ' Os símbolos foram ampliados para leitura; a posição e o rumo são os reais.' : ''}</p>
     <div class="mapa croqui"><img src="${c.url}" alt="${c.titulo}"></div>
   </section>`).join('')}
@@ -663,6 +740,11 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
     ${Object.entries(somas).map(([k, m]) => { const [t, sit] = k.split('|'); return `<tr><td colspan="5"><b>Total ${TIPOS[t].toLowerCase()} ${SITUACOES[sit].toLowerCase()}</b></td><td><b>${formatarMetros(m)}</b></td></tr>`; }).join('')}
     ${Object.keys(CABOS).filter((c) => redes.some((r) => r.cabo === c)).map((c) => `<tr><td colspan="5">Total rede ${CABOS[c]}</td><td>${formatarMetros(redes.filter((r) => r.cabo === c).reduce((t, r) => t + metragemRede(r), 0))}</td></tr>`).join('')}
   </tbody></table>` : '<p class="sem-fotos">Nenhuma rede desenhada.</p>'}
+
+  ${cotas.length ? `<h2>Cotas</h2>
+  <table><thead><tr><th>Nº</th><th>Medida</th><th>Origem</th><th>No mapa</th><th>Observações</th></tr></thead><tbody>
+    ${cotas.map((c, i) => `<tr><td><b>${i + 1}</b></td><td><b>${esc(textoCota(c))}</b></td><td>${temTrena(c) ? 'trena' : 'mapa'}</td><td>${formatarMetros(distanciaCota(c.pontos))}</td><td>${esc(c.observacoes || '—')}</td></tr>`).join('')}
+  </tbody></table>` : ''}
 
   ${estruturas.length ? `<h2>Estruturas</h2>
   <table><thead><tr><th>Nº</th><th>Nome</th><th>Cantos</th><th>Área</th><th>Perímetro</th><th>Centro (lat, long)</th><th>Observações</th></tr></thead><tbody>

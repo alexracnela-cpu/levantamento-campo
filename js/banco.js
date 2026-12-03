@@ -5,6 +5,7 @@
 import { api } from './api.js';
 import { montarRelatorio } from './relatorio.js';
 import { nomeEstrutura, areaM2, perimetroM } from './estrutura.js';
+import { distanciaCota } from './cota.js';
 import { tipoPoste, nomePoste, equipamento, EQUIPAMENTOS, nomeSituacao } from './simbolo.js';
 import { comprimentoM, medidaInformada, TIPOS, SITUACOES, nomeCabo } from './rede.js';
 import { abrirModal, confirmar, seloStatus } from './comum.js';
@@ -65,9 +66,9 @@ async function emParalelo(itens, n, fn) {
 // ------------------------------------------------------------------
 async function adicionarDemanda(zip, tarefa, equipe, progresso) {
   const pasta = nomePasta(tarefa);
-  const [pontos, fotos, redes, arquivos, estruturas] = await Promise.all([
+  const [pontos, fotos, redes, arquivos, estruturas, cotas] = await Promise.all([
     api.pontos(tarefa.id), api.fotos(tarefa.id), api.redes(tarefa.id).catch(() => []), api.arquivosDaTarefa(tarefa.id),
-    api.estruturas(tarefa.id).catch(() => []),
+    api.estruturas(tarefa.id).catch(() => []), api.cotas(tarefa.id).catch(() => []),
   ]);
 
   // nome de cada foto no pacote: ponto-03_plaqueta-1234_foto-1.jpg
@@ -102,7 +103,7 @@ async function adicionarDemanda(zip, tarefa, equipe, progresso) {
   if (falhas.length) throw new Error(`${falhas.length} arquivo(s) não baixaram (${falhas[0]}). Nada foi apagado.`);
 
   progresso(`${tarefa.titulo}: montando o relatório…`);
-  let html = await montarRelatorio({ tarefa, equipe, pontos, fotos, urls, redes, estruturas });
+  let html = await montarRelatorio({ tarefa, equipe, pontos, fotos, urls, redes, estruturas, cotas });
   html = html.replace("location.hash.includes('sem-imprimir')", 'true'); // não abre a impressão sozinho
   await zip.adicionar(`${pasta}/relatorio.html`, html);
 
@@ -127,8 +128,15 @@ async function adicionarDemanda(zip, tarefa, equipe, progresso) {
         (e.pontos || []).map(([la, ln]) => `${la.toFixed(7)} ${ln.toFixed(7)}`).join('; '), e.observacoes]),
     ]));
   }
+  if (cotas.length) {
+    await zip.adicionar(`${pasta}/cotas.csv`, csv([
+      ['Nº', 'Medida (m)', 'Origem da medida', 'Distância no mapa (m)', 'Ponto 1 (lat lng)', 'Ponto 2 (lat lng)', 'Observações'],
+      ...cotas.map((c, i) => [i + 1, num(c.medida_m || distanciaCota(c.pontos), 2), c.medida_m ? 'trena' : 'mapa', num(distanciaCota(c.pontos), 2),
+        ...(c.pontos || []).slice(0, 2).map(([la, ln]) => `${la.toFixed(7)} ${ln.toFixed(7)}`), c.observacoes]),
+    ]));
+  }
   await zip.adicionar(`${pasta}/dados.json`, JSON.stringify({
-    gerado_em: new Date().toISOString(), tarefa, pontos, redes, estruturas, fotos,
+    gerado_em: new Date().toISOString(), tarefa, pontos, redes, estruturas, cotas, fotos,
     fotos_no_pacote: Object.fromEntries(Object.entries(urls)),
   }, null, 2));
   return { arquivos: arquivos.length, bytes: arquivos.reduce((t, a) => t + Number(a.bytes || 0), 0) };
@@ -148,6 +156,7 @@ export async function baixarPacote(tarefas, equipe, progresso = () => {}) {
     '  pontos.csv      planilha dos pontos (abre no Excel)',
     '  rede.csv        planilha da rede desenhada (quando houver)',
     '  estruturas.csv  estruturas desenhadas (prédio, quadra, campo…) com área e cantos (quando houver)',
+    '  cotas.csv       cotas (medidas) com a medida da trena ou do mapa (quando houver)',
     '  fotos/          fotos de cada ponto (o número é o mesmo do relatório)',
     '  oficio/         ofício ou encaminhamento anexado',
     '  dados.json      todos os dados, para guardar ou importar depois',
