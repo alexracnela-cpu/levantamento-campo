@@ -55,18 +55,103 @@ function carregarImagem(src, ms = 8000) {
   });
 }
 
+// --- geometria dos rótulos ---
+const cruza = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const areaCruzada = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+function caixaGirada(cx, cy, w, h, a) {
+  const c = Math.abs(Math.cos(a)); const s = Math.abs(Math.sin(a));
+  const hw = (w * c + h * s) / 2; const hh = (w * s + h * c) / 2;
+  return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+}
+// recorta o segmento ao quadro (com folga m); null se ficar fora
+function cortarSegmento(x1, y1, x2, y2, W, H, m) {
+  let t0 = 0; let t1 = 1; const dx = x2 - x1; const dy = y2 - y1;
+  for (const [p, q] of [[-dx, x1 - m], [dx, W - m - x1], [-dy, y1 - m], [dy, H - m - y1]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+  }
+  return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+}
+
+// ------------------------------------------------------------------
+// Folhas do croqui: quando o levantamento é espalhado ou tem muitos pontos,
+// o desenho é dividido em quadros (A, B, C…) e cada quadro vira uma página ampliada.
+// ------------------------------------------------------------------
+const FOLHA_MAX_M = 140; // maior lado de uma folha ampliada, em metros
+const FOLHA_MAX_PONTOS = 14;
+const JUNTA_M = 40; // pontos a menos disso ficam na mesma folha
+
+export function folhasDoCroqui({ pontos, redes = [], estruturas = [] }) {
+  const todosLL = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
+  if (!todosLL.length) return [];
+  const lat0 = todosLL[0][0];
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180); const ky = 110540;
+  const m = ([la, ln]) => [ln * kx, la * ky];
+  const itens = [
+    ...pontos.map((p) => ({ pts: [[p.lat, p.lng]], ponto: true })),
+    ...estruturas.filter((e) => (e.pontos || []).length).map((e) => ({ pts: e.pontos })),
+  ].map((it) => ({ ...it, xy: it.pts.map(m) }));
+  if (!itens.length) return [];
+  const caixa = (lista) => {
+    const xs = lista.flatMap((it) => it.xy.map((q) => q[0])); const ys = lista.flatMap((it) => it.xy.map((q) => q[1]));
+    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  };
+  const cabe = (lista) => {
+    const c = caixa(lista);
+    return Math.max(c.x1 - c.x0, c.y1 - c.y0) <= FOLHA_MAX_M && lista.filter((it) => it.ponto).length <= FOLHA_MAX_PONTOS;
+  };
+  if (cabe(itens)) return []; // tudo cabe numa folha: não precisa dividir
+  // agrupa o que está perto (ligação simples)
+  const pai = itens.map((_, i) => i);
+  const raiz = (i) => (pai[i] === i ? i : (pai[i] = raiz(pai[i])));
+  const perto = (a, b) => a.xy.some((p) => b.xy.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < JUNTA_M));
+  for (let i = 0; i < itens.length; i++) for (let j = i + 1; j < itens.length; j++) if (perto(itens[i], itens[j])) pai[raiz(i)] = raiz(j);
+  const grupos = {};
+  itens.forEach((it, i) => { (grupos[raiz(i)] ||= []).push(it); });
+  // grupo grande demais: corta pela mediana no lado mais comprido
+  const folhas = [];
+  const dividir = (lista) => {
+    if (cabe(lista) || lista.length < 2) { folhas.push(lista); return; }
+    const c = caixa(lista);
+    const eixo = c.x1 - c.x0 >= c.y1 - c.y0 ? 0 : 1;
+    const cen = (it) => it.xy.reduce((t, q) => t + q[eixo], 0) / it.xy.length;
+    const ord = [...lista].sort((a, b) => cen(a) - cen(b));
+    const meio = Math.ceil(ord.length / 2);
+    dividir(ord.slice(0, meio)); dividir(ord.slice(meio));
+  };
+  Object.values(grupos).forEach(dividir);
+  // ordem de leitura: de cima para baixo, da esquerda para a direita (faixas de ~150 m)
+  const res = folhas.map((lista) => {
+    const c = caixa(lista);
+    // folga mínima: quadro de pelo menos 50 m e 15 m de margem em volta
+    const cx = (c.x0 + c.x1) / 2; const cy = (c.y0 + c.y1) / 2;
+    const lx = Math.max(c.x1 - c.x0 + 30, 50) / 2; const ly = Math.max(c.y1 - c.y0 + 30, 50) / 2;
+    return {
+      quadro: [(cy + ly) / ky, (cy - ly) / ky, (cx + lx) / kx, (cx - lx) / kx], // n, s, e, w
+      cx, cy,
+      pontos: lista.filter((it) => it.ponto).map((it) => it.pts[0]),
+    };
+  });
+  res.sort((a, b) => (Math.round(-a.cy / 150) - Math.round(-b.cy / 150)) || (a.cx - b.cx));
+  return res.map((f, i) => ({ ...f, letra: String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '') }));
+}
+
 // opcoes.croqui = true: enquadra só pontos e rede, fundo bem claro, traços grossos,
 // metragem de cada trecho e plaqueta ao lado do número (para usar de croqui no AutoCAD).
 export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W = 1600, H = 1000, opcoes = {}) {
   const croqui = !!opcoes.croqui;
   const K = croqui ? W / 1600 : 1; // escala dos traços e textos
   const desenho = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
-  const todos = croqui && desenho.length ? desenho : [...(area || []), ...desenho];
+  const quadro = opcoes.quadro || null; // [norte, sul, leste, oeste] de uma folha ampliada
+  const todos = quadro ? [[quadro[0], quadro[3]], [quadro[1], quadro[2]]]
+    : (croqui && desenho.length ? desenho : [...(area || []), ...desenho]);
   if (!todos.length) return null;
+  const geral = !!opcoes.folhas?.length; // croqui geral com quadros das folhas ampliadas
   const lats = todos.map((p) => p[0]);
   const lngs = todos.map((p) => p[1]);
   const [n, s, e, w] = [Math.max(...lats), Math.min(...lats), Math.max(...lngs), Math.min(...lngs)];
-  const margem = croqui ? 260 * K : 160;
+  const margem = croqui ? (quadro ? 120 : 260) * K : 160;
   let z = croqui ? 23 : 21;
   while (z > 3 && ((px(e, z) - px(w, z)) > W - margem || (py(s, z) - py(n, z)) > H - margem)) z -= 1;
   if (croqui && z < 23) {
@@ -144,14 +229,20 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     caminho(); g.lineWidth = (croqui ? 9 : 6) * K; g.strokeStyle = CORES[r.situacao] || CORES.existente;
     g.setLineDash(r.tipo === 'primaria' ? [26 * K, 14 * K] : []); g.stroke(); g.setLineDash([]);
     if (croqui) {
-      // rótulo no meio do maior segmento
-      let melhor = null;
+      // segmentos visíveis no quadro, do maior para o menor (o rótulo vai no primeiro lugar livre)
+      const segs = [];
       for (let i = 1; i < r.pontos.length; i++) {
-        const [x1, y1] = P(...r.pontos[i - 1]); const [x2, y2] = P(...r.pontos[i]);
-        const L = Math.hypot(x2 - x1, y2 - y1);
-        if (!melhor || L > melhor.L) melhor = { L, x: (x1 + x2) / 2, y: (y1 + y2) / 2, ang: Math.atan2(y2 - y1, x2 - x1) };
+        let [x1, y1] = P(...r.pontos[i - 1]); let [x2, y2] = P(...r.pontos[i]);
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const corte = cortarSegmento(x1, y1, x2, y2, W, H, 30 * K);
+        if (!corte) continue;
+        [x1, y1, x2, y2] = corte;
+        segs.push({ L: Math.hypot(x2 - x1, y2 - y1), x1, y1, x2, y2, ang });
       }
-      if (melhor) rotulos.push({ ...melhor, txt: `T${ri + 1} · ${formatarMetros(metragemRede(r))}${r.cabo ? ` · ${nomeCabo(r.cabo)}` : ''}`, cor: CORES[r.situacao] || CORES.existente });
+      segs.sort((a, b) => b.L - a.L);
+      // no croqui geral os trechos não levam rótulo (estão nas folhas ampliadas)
+      const linhas = [`T${ri + 1} · ${formatarMetros(metragemRede(r))}`, ...(r.cabo ? [nomeCabo(r.cabo)] : [])];
+      if (segs.length && !geral) rotulos.push({ segs, linhas, cor: CORES[r.situacao] || CORES.existente });
     }
   });
 
@@ -166,12 +257,14 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     if (fechar) g.closePath();
   };
   let ampliou = false;
+  const tamDesenho = new Map();
   pontos.forEach((p) => {
     let tam = p.tamanho_m;
     if (croqui) {
-      const minimo = 90 * K * mPorPx; // tamanho mínimo na imagem, em metros
+      const minimo = (geral ? 55 : 90) * K * mPorPx; // tamanho mínimo na imagem, em metros
       if (tam < minimo) { tam = Math.min(minimo, tam * 4); ampliou = true; }
     }
+    tamDesenho.set(p, tam);
     pecasDoPonto(p, { tinta: AZUL, opFundo: croqui ? 1 : 0.8 }).forEach((pc) => {
       desenharForma(pc.pts, p, tam, pc.fechada);
       if (pc.preench) { g.globalAlpha = pc.opacidade ?? 1; g.fillStyle = pc.preench; g.fill(); g.globalAlpha = 1; }
@@ -179,44 +272,178 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [] }, W =
     });
   });
 
+  // ---- rótulos sem sobreposição: cada rótulo procura um lugar livre ----
+  const ocupados = [];
+  const livre = (q) => q.x0 >= 4 && q.y0 >= 4 && q.x1 <= W - 4 && q.y1 <= H - 4 && !ocupados.some((o) => cruza(o, q));
+  const sobra = (q) => ocupados.reduce((t, o) => t + areaCruzada(o, q), 0) + (q.x0 < 0 || q.y0 < 0 || q.x1 > W || q.y1 > H ? 1e9 : 0);
+  // reservas: escala (baixo à esquerda), norte (alto à direita), créditos
+  ocupados.push({ x0: 0, y0: H - 64 * K, x1: 420 * K, y1: H });
+  if (croqui) ocupados.push({ x0: W - 90 * K, y0: 0, x1: W, y1: 120 * K });
+  ocupados.push({ x0: W - 340 * K, y0: H - 34 * K, x1: W, y1: H });
+  const visiveis = pontos.map((p, i) => { const [x, y] = P(p.lat, p.lng); return { p, i, x, y }; })
+    .filter((v) => v.x > -20 && v.y > -20 && v.x < W + 20 && v.y < H + 20);
+  // o miolo de cada poste fica livre (o número não cobre o símbolo de outro ponto)
+  visiveis.forEach((v) => {
+    ocupados.push({ x0: v.x - 9 * K, y0: v.y - 9 * K, x1: v.x + 9 * K, y1: v.y + 9 * K });
+    // braço e luminária ficam livres (ponta do símbolo no rumo do braço)
+    const [tla, tln] = blocoParaMapa(v.p.lat, v.p.lng, tamDesenho.get(v.p) || v.p.tamanho_m, v.p.rotacao, [1, 0]);
+    const [tx, ty] = P(tla, tln);
+    for (const t of [0.35, 0.6, 0.85]) {
+      const cx = v.x + (tx - v.x) * t; const cy = v.y + (ty - v.y) * t; const r = 10 * K;
+      ocupados.push({ x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r });
+    }
+  });
+
+  // nada em cima da rede: cada trecho vira uma faixa proibida
+  redes.forEach((r) => {
+    const pts = (r.pontos || []).map(([la, ln]) => P(la, ln));
+    for (let i = 1; i < pts.length; i++) {
+      const [x1, y1] = pts[i - 1]; const [x2, y2] = pts[i];
+      const L = Math.hypot(x2 - x1, y2 - y1); const n = Math.max(1, Math.ceil(L / (12 * K)));
+      const r2 = (croqui ? 7 : 5) * K;
+      for (let k = 0; k <= n; k++) {
+        const cx = x1 + ((x2 - x1) * k) / n; const cy = y1 + ((y2 - y1) * k) / n;
+        if (cx < -20 || cy < -20 || cx > W + 20 || cy > H + 20) continue;
+        ocupados.push({ x0: cx - r2, y0: cy - r2, x1: cx + r2, y1: cy + r2 });
+      }
+    }
+  });
+
+  // quadros das folhas ampliadas (só no croqui geral)
+  if (geral) {
+    opcoes.folhas.forEach((f) => {
+      const [x0, y0] = P(f.quadro[0], f.quadro[3]); const [x1, y1] = P(f.quadro[1], f.quadro[2]);
+      g.setLineDash([18 * K, 10 * K]); g.lineWidth = 3.5 * K; g.strokeStyle = '#c0392b';
+      g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.setLineDash([]);
+      const t = 46 * K;
+      g.fillStyle = '#c0392b'; g.fillRect(x0, y0 - t, t, t);
+      g.fillStyle = '#fff'; g.font = `bold ${Math.round(32 * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(f.letra, x0 + t / 2, y0 - t / 2 + 1);
+      ocupados.push({ x0, y0: y0 - t, x1: x0 + t, y1: y0 });
+    });
+  }
+
+  // números (e plaquetas) dos pontos: os de lugares mais cheios escolhem primeiro
+  const R = (croqui ? 21 : 17) * K;
+  const comPlaqueta = croqui && !geral;
+  const vizinhos = (v) => visiveis.filter((o) => Math.hypot(o.x - v.x, o.y - v.y) < 140 * K).length;
+  const ordem = [...visiveis].sort((a, b) => vizinhos(b) - vizinhos(a));
+  // número e plaqueta sempre ATRÁS do poste: do lado oposto ao braço, na linha do braço
+  const desvios = [0, 15, -15, 30, -30, 45, -45];
+  const distancias = (croqui ? [46, 70, 98, 132, 175] : [28, 44, 64, 90]).map((d) => d * K);
+  const marcas = [];
+  ordem.forEach((v) => {
+    const txtPl = comPlaqueta && v.p.plaqueta ? v.p.plaqueta : '';
+    g.font = `bold ${Math.round(17 * K)}px Arial`;
+    const lp = txtPl ? g.measureText(txtPl).width + 10 * K : 0;
+    const rumo = (Number(v.p.rotacao) || 0) * Math.PI / 180;
+    const atras = Math.atan2(Math.cos(rumo), -Math.sin(rumo)); // na tela (y para baixo), oposto ao braço
+    let melhor = null;
+    for (const d of distancias) {
+      for (const dv of desvios) {
+        const a = atras + (dv * Math.PI) / 180;
+        const ux = Math.cos(a); const uy = Math.sin(a);
+        const bx = v.x + d * ux; const by = v.y + d * uy;
+        const caixas = [{ x0: bx - R - 2, y0: by - R - 2, x1: bx + R + 2, y1: by + R + 2 }];
+        let pl = null;
+        if (lp) {
+          // plaqueta segue na mesma direção, depois do número
+          const meio = Math.abs(ux) * lp / 2 + Math.abs(uy) * 12 * K;
+          const pcx = bx + ux * (R + 5 * K + meio); const pcy = by + uy * (R + 5 * K + meio);
+          pl = { x: pcx - lp / 2, y: pcy };
+          caixas.push({ x0: pcx - lp / 2, y0: pcy - 12 * K, x1: pcx + lp / 2, y1: pcy + 12 * K });
+        }
+        const custo = caixas.reduce((t, q) => t + sobra(q), 0) + Math.abs(dv) * 0.01;
+        if (!melhor || custo < melhor.custo) melhor = { bx, by, pl, caixas, custo };
+        if (custo < 1) break;
+      }
+      if (melhor.custo < 1) break;
+    }
+    melhor.caixas.forEach((q) => ocupados.push(q));
+    marcas.push({ v, ...melhor, txtPl, lp });
+  });
+
+  // rótulos da rede (lugar livre ao longo dos trechos)
+  const rotRede = [];
+  rotulos.forEach((r) => {
+    g.font = `bold ${Math.round(20 * K)}px Arial`;
+    const tw = Math.max(...r.linhas.map((l) => g.measureText(l).width)) + 14 * K;
+    const th = (r.linhas.length * 22 + 8) * K;
+    let melhor = null;
+    for (const sg of r.segs.slice(0, 6)) {
+      let a = sg.ang; if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
+      for (const t of [0.5, 0.32, 0.68, 0.18, 0.82]) {
+        for (const k of [1, -1, 2, -2, 3, -3, 4, -4, 5, -5]) {
+          const dy = k * (th / 2 + 10 * K);
+          const mx = sg.x1 + (sg.x2 - sg.x1) * t - Math.sin(a) * dy; const my = sg.y1 + (sg.y2 - sg.y1) * t + Math.cos(a) * dy;
+          const q = caixaGirada(mx, my, tw, th, a);
+          const custo = sobra(q) * 4 + (tw > sg.L ? (tw - sg.L) * 0.5 : 0) + Math.abs(k) * 0.01;
+          const ax = sg.x1 + (sg.x2 - sg.x1) * t; const ay = sg.y1 + (sg.y2 - sg.y1) * t;
+          if (!melhor || custo < melhor.custo) melhor = { mx, my, a, q, custo, ax, ay, longe: Math.abs(k) > 1 };
+          if (custo < 1) break;
+        }
+        if (melhor.custo < 1) break;
+      }
+      if (melhor.custo < 1) break;
+    }
+    if (!melhor) return;
+    ocupados.push(melhor.q);
+    rotRede.push({ ...r, ...melhor, tw, th });
+  });
+
   // nomes das estruturas
-  rotulosEst.forEach((r) => {
+  const rotEst = rotulosEst.filter((r) => r.x > 0 && r.y > 0 && r.x < W && r.y < H).map((r) => {
+    g.font = `bold ${Math.round((croqui ? 22 : 16) * K)}px Arial`;
+    const tw = g.measureText(r.txt).width + 16 * K; const h = (croqui ? 32 : 24) * K;
+    let melhor = null;
+    for (const [dx, dy] of [[0, 0], [0, -h * 1.3], [0, h * 1.3], [-tw * 0.6, 0], [tw * 0.6, 0], [0, -h * 2.6], [0, h * 2.6]]) {
+      const q = { x0: r.x + dx - tw / 2, y0: r.y + dy - h / 2, x1: r.x + dx + tw / 2, y1: r.y + dy + h / 2 };
+      const custo = sobra(q);
+      if (!melhor || custo < melhor.custo) melhor = { x: r.x + dx, y: r.y + dy, q, custo };
+      if (custo === 0) break;
+    }
+    ocupados.push(melhor.q);
+    return { ...r, ...melhor, tw, h };
+  });
+
+  // desenho: estruturas, rede e por último os números (por cima de tudo)
+  rotEst.forEach((r) => {
     g.font = `bold ${Math.round((croqui ? 22 : 16) * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const tw = g.measureText(r.txt).width;
-    const h = (croqui ? 32 : 24) * K;
     g.fillStyle = 'rgba(255,255,255,.93)'; g.strokeStyle = COR_ESTRUTURA; g.lineWidth = 2 * K;
-    g.beginPath(); g.rect(r.x - tw / 2 - 8 * K, r.y - h / 2, tw + 16 * K, h); g.fill(); g.stroke();
+    g.beginPath(); g.rect(r.x - r.tw / 2, r.y - r.h / 2, r.tw, r.h); g.fill(); g.stroke();
     g.fillStyle = '#5b2a8c'; g.fillText(r.txt, r.x, r.y + 1);
   });
-
-  // rótulos da rede por cima dos símbolos
-  rotulos.forEach((r) => {
-    let a = r.ang; if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
-    g.save(); g.translate(r.x, r.y); g.rotate(a);
-    g.font = `bold ${Math.round(22 * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const tw = g.measureText(r.txt).width;
-    const dy = -24 * K;
+  rotRede.forEach((r) => {
+    if (r.longe) { // rótulo afastado: fio até o trecho
+      g.beginPath(); g.moveTo(r.ax, r.ay); g.lineTo(r.mx, r.my); g.setLineDash([6 * K, 5 * K]);
+      g.lineWidth = 1.5 * K; g.strokeStyle = r.cor; g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.arc(r.ax, r.ay, 4 * K, 0, Math.PI * 2); g.fillStyle = r.cor; g.fill();
+    }
+    g.save(); g.translate(r.mx, r.my); g.rotate(r.a);
+    g.font = `bold ${Math.round(20 * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = 'rgba(255,255,255,.95)'; g.strokeStyle = r.cor; g.lineWidth = 2 * K;
-    g.beginPath(); g.rect(-tw / 2 - 8 * K, dy - 16 * K, tw + 16 * K, 32 * K); g.fill(); g.stroke();
-    g.fillStyle = '#1d2433'; g.fillText(r.txt, 0, dy + 1);
+    g.beginPath(); g.rect(-r.tw / 2, -r.th / 2, r.tw, r.th); g.fill(); g.stroke();
+    g.fillStyle = '#1d2433';
+    r.linhas.forEach((l, k) => { g.font = `${k ? '' : 'bold '}${Math.round((k ? 18 : 20) * K)}px Arial`; g.fillText(l, 0, -r.th / 2 + (4 + 11 + k * 22) * K + 1); });
     g.restore();
   });
-
-  pontos.forEach((p, i) => {
-    const [x, y] = P(p.lat, p.lng);
-    const R = (croqui ? 21 : 17) * K;
-    const bx = x - (croqui ? 34 : 20) * K; const by = y - (croqui ? 38 : 22) * K;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(bx, by); g.lineWidth = 2 * K; g.strokeStyle = AZUL; g.stroke();
+  marcas.forEach(({ v, bx, by, pl, txtPl, lp }) => {
+    const { p, i, x, y } = v;
+    const d = Math.hypot(bx - x, by - y) || 1;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(bx - ((bx - x) / d) * R, by - ((by - y) / d) * R);
+    g.lineWidth = 2 * K; g.strokeStyle = AZUL; g.stroke();
+    g.beginPath(); g.arc(x, y, 3.5 * K, 0, Math.PI * 2); g.fillStyle = AZUL; g.fill();
     g.beginPath(); g.arc(bx, by, R, 0, Math.PI * 2);
     g.fillStyle = p.fora_da_area ? '#d97706' : AZUL; g.fill();
     g.lineWidth = 3 * K; g.strokeStyle = '#fff'; g.stroke();
     g.fillStyle = '#fff'; g.font = `bold ${Math.round((croqui ? 21 : 17) * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(String(i + 1), bx, by + 1);
-    if (croqui && p.plaqueta) {
-      g.font = `bold ${Math.round(17 * K)}px Arial`; g.textAlign = 'right';
-      const tw = g.measureText(p.plaqueta).width;
-      g.fillStyle = 'rgba(255,255,255,.92)'; g.fillRect(bx - R - tw - 14 * K, by - 12 * K, tw + 10 * K, 24 * K);
-      g.fillStyle = AZUL; g.fillText(p.plaqueta, bx - R - 9 * K, by + 1);
+    if (txtPl && pl) {
+      const px0 = pl.x; const py0 = pl.y;
+      g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(px0, py0 - 12 * K, lp, 24 * K);
+      g.strokeStyle = 'rgba(0,60,120,.35)'; g.lineWidth = 1 * K; g.strokeRect(px0, py0 - 12 * K, lp, 24 * K);
+      g.font = `bold ${Math.round(17 * K)}px Arial`; g.textAlign = 'center'; g.fillStyle = AZUL;
+      g.fillText(txtPl, px0 + lp / 2, py0 + 1);
     }
   });
 
@@ -271,16 +498,31 @@ export async function montarRelatorio({ tarefa, equipe, pontos, fotos, urls, red
   const agora = new Date();
   const logo = await logoEmbutida();
   const mapa = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas });
-  const croqui = (pontos.length || redes.length || estruturas.length)
-    ? await (() => {
-      // formato da imagem acompanha o desenho: deitado, quadrado ou em pé
-      const d = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
-      const la = d.map((x) => x[0]); const ln = d.map((x) => x[1]);
-      const larg = (Math.max(...ln) - Math.min(...ln)) * Math.cos((la[0] * Math.PI) / 180);
-      const alt = Math.max(...la) - Math.min(...la);
-      const H = larg > alt * 1.4 ? 1700 : (alt > larg * 1.4 ? 3200 : 2400);
-      return mapaEstatico({ area: tarefa.area, pontos, redes, estruturas }, 2400, H, { croqui: true });
-    })() : null;
+  // croqui: uma página só, ou uma geral com quadros + uma página ampliada por quadro
+  const temDesenho = pontos.length || redes.length || estruturas.length;
+  const folhas = temDesenho ? folhasDoCroqui({ pontos, redes, estruturas }) : [];
+  const alturaPara = (d) => {
+    // formato da imagem acompanha o desenho: deitado, quadrado ou em pé
+    const la = d.map((x) => x[0]); const ln = d.map((x) => x[1]);
+    const larg = (Math.max(...ln) - Math.min(...ln)) * Math.cos((la[0] * Math.PI) / 180);
+    const alt = Math.max(...la) - Math.min(...la);
+    return larg > alt * 1.4 ? 1700 : (alt > larg * 1.4 ? 3200 : 2400);
+  };
+  const croquis = [];
+  if (temDesenho) {
+    const d = [...pontos.map((p) => [p.lat, p.lng]), ...redes.flatMap((r) => r.pontos || []), ...estruturas.flatMap((e) => e.pontos || [])];
+    const geral = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas }, 2400, alturaPara(d), { croqui: true, folhas });
+    if (geral) croquis.push({ ...geral, titulo: folhas.length ? 'Croqui geral' : 'Croqui do levantamento', geral: true });
+    for (const f of folhas) {
+      const q = f.quadro;
+      const img = await mapaEstatico({ area: tarefa.area, pontos, redes, estruturas }, 2400, alturaPara([[q[0], q[3]], [q[1], q[2]]]), { croqui: true, quadro: q });
+      if (img) croquis.push({ ...img, titulo: `Croqui — quadro ${f.letra}`, letra: f.letra });
+    }
+  }
+  const folhaDoPonto = (p) => {
+    const f = folhas.find((x) => x.pontos.some(([la, ln]) => la === p.lat && ln === p.lng));
+    return f ? f.letra : '';
+  };
   const semPlaqueta = pontos.filter((p) => !p.plaqueta).length;
   const fora = pontos.filter((p) => p.fora_da_area).length;
   const somas = {};
@@ -399,15 +641,17 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
     ${Object.keys(TIPOS).map((t) => Object.keys(SITUACOES).map((sit) => `<span>${linhaRede(t, sit)} ${TIPOS[t]} ${SITUACOES[sit].toLowerCase()}</span>`).join('')).join('')}
   </div>
 
-  ${croqui ? `<section class="pag-croqui">
-    <h2>Croqui do levantamento</h2>
-    <p class="dica-croqui">Desenho ampliado só dos pontos, da rede e das estruturas, para servir de base no AutoCAD. T = trecho de rede, com a metragem.${croqui.ampliou ? ' Os símbolos foram ampliados para leitura; a posição e o rumo são os reais.' : ''}</p>
-    <div class="mapa croqui"><img src="${croqui.url}" alt="Croqui do levantamento"></div>
-  </section>` : ''}
+  ${croquis.map((c) => `<section class="pag-croqui">
+    <h2>${c.titulo}</h2>
+    <p class="dica-croqui">${c.geral
+    ? `Desenho ampliado só dos pontos, da rede e das estruturas, para servir de base no AutoCAD. ${folhas.length ? '' : 'T = trecho de rede, com a metragem.'}${folhas.length ? ` Como são muitos pontos, o desenho foi dividido em ${folhas.length} quadros (${folhas.map((f) => f.letra).join(', ')}); cada quadro está ampliado numa página, com plaqueta, metragem e tipo de rede.` : ''}`
+    : `Ampliação do quadro ${c.letra} do croqui geral. Os números são os mesmos da tabela de pontos.`}${c.ampliou ? ' Os símbolos foram ampliados para leitura; a posição e o rumo são os reais.' : ''}</p>
+    <div class="mapa croqui"><img src="${c.url}" alt="${c.titulo}"></div>
+  </section>`).join('')}
 
   <h2>Pontos levantados</h2>
-  ${pontos.length ? `<table><thead><tr><th>Nº</th><th>Plaqueta</th><th>Poste</th><th>Lum.</th><th>Coordenadas (lat, long)</th><th>Tamanho / rumo</th><th>Fotos</th><th>Observações</th></tr></thead><tbody>
-    ${pontos.map((p, i) => `<tr><td><b>${i + 1}</b></td><td>${p.plaqueta ? esc(p.plaqueta) : '<span class="fora">sem plaqueta</span>'}</td><td>${tipoTexto(p)}${p.poste ? ` · ${esc(p.poste)}` : ''}</td><td>${p.qtd_luminarias ?? 1} ${lumTexto(p)}</td>
+  ${pontos.length ? `<table><thead><tr><th>Nº</th>${folhas.length ? '<th>Quadro</th>' : ''}<th>Plaqueta</th><th>Poste</th><th>Lum.</th><th>Coordenadas (lat, long)</th><th>Tamanho / rumo</th><th>Fotos</th><th>Observações</th></tr></thead><tbody>
+    ${pontos.map((p, i) => `<tr><td><b>${i + 1}</b></td>${folhas.length ? `<td>${folhaDoPonto(p)}</td>` : ''}<td>${p.plaqueta ? esc(p.plaqueta) : '<span class="fora">sem plaqueta</span>'}</td><td>${tipoTexto(p)}${p.poste ? ` · ${esc(p.poste)}` : ''}</td><td>${p.qtd_luminarias ?? 1} ${lumTexto(p)}</td>
       <td>${coord(p)}${p.fora_da_area ? '<br><span class="fora">fora da área</span>' : ''}</td>
       <td>${String(p.tamanho_m).replace('.', ',')} m · ${Math.round(p.rotacao)}°</td><td>${fotosDo(p.id).length}</td>
       <td>${esc(p.observacoes || '—')}</td></tr>`).join('')}
