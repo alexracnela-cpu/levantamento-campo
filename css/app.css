@@ -678,13 +678,13 @@ label.check input, .tabela-uso input[type=checkbox] { width: 18px; height: 18px;
 
 /* Estrutura (polígono com nome) */
 .rotulo-estrutura { background: none; border: 0; }
-.rotulo-estrutura span { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,.92); color: #5b2a8c; border: 1.5px solid #7a3fb0; font: 700 .78rem var(--corpo); box-shadow: 0 1px 3px rgba(0,0,0,.25); cursor: pointer; }
-.rotulo-estrutura.ativo span { background: #7a3fb0; color: #fff; }
+.rotulo-estrutura span { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,.92); color: var(--cor-est, #7a3fb0); border: 1.5px solid var(--cor-est, #7a3fb0); font: 700 .78rem var(--corpo); box-shadow: 0 1px 3px rgba(0,0,0,.25); cursor: pointer; }
+.rotulo-estrutura.ativo span { background: var(--cor-est, #7a3fb0); color: #fff; }
 .vertice-estrutura { border-color: #7a3fb0 !important; }
 .medida-est { margin-left: auto; margin-right: 8px; font-weight: 700; color: #7a3fb0; white-space: nowrap; }
 .sugestoes-est { margin: 4px 0 8px; }
-.tema-escuro .rotulo-estrutura span { background: rgba(20,14,34,.92); color: #d9b8ff; border-color: #b58aff; }
-.tema-escuro .rotulo-estrutura.ativo span { background: #7a3fb0; color: #fff; }
+.tema-escuro .rotulo-estrutura span { background: rgba(20,14,34,.92); color: #fff; border-color: var(--cor-est, #b58aff); }
+.tema-escuro .rotulo-estrutura.ativo span { background: var(--cor-est, #7a3fb0); color: #fff; }
 .tema-escuro .medida-est { color: #d9b8ff; }
 .item-est { cursor: pointer; }
 .item-est small { color: var(--suave); }
@@ -705,3 +705,16 @@ label.check input, .tabela-uso input[type=checkbox] { width: 18px; height: 18px;
 .girar-est { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
 .girar-est > span { font-weight: 600; color: var(--suave); margin-right: 4px; }
 .girar-est .btn { min-height: 38px; padding: 4px 10px; font-size: .9rem; }
+
+/* cor da estrutura */
+.cores-est { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+.cores-est > span { font-weight: 600; color: var(--suave); margin-right: 4px; }
+.cores-est button { width: 32px; height: 32px; border-radius: 50%; border: 2px solid #fff; background: var(--cor-est); box-shadow: 0 0 0 1px rgba(0,0,0,.25); cursor: pointer; padding: 0; }
+.cores-est button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--cor-est); outline: 2px solid #fff; outline-offset: -5px; }
+
+/* poste existente ou novo */
+.escolha-sit-poste { margin-top: 6px; }
+.escolha-sit-poste button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.escolha-sit-poste button svg { background: #fff; border-radius: 4px; padding: 1px; }
+.poste-novo { color: #e00000; }
+.tema-escuro .poste-novo { color: #ff6b6b; }

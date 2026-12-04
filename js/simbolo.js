@@ -69,6 +69,10 @@ export const nomeSituacao = (p) => {
   if (sit === 'existente') return 'Existente';
   return equipamento(p) === 'projetor' ? 'Novo' : 'Nova';
 };
+// Poste existente ou novo (implantação). Poste novo é desenhado em vermelho.
+export const SITUACOES_POSTE = { existente: 'Existente', novo: 'Novo' };
+export const situacaoPoste = (p) => (tipoPoste(p) !== SEM_POSTE && p?.situacao_poste === 'novo' ? 'novo' : 'existente');
+export const posteNovo = (p) => situacaoPoste(p) === 'novo';
 export const corEquipamento = (p) => (equipamento(p) === 'projetor' ? CORES_PROJETOR : CORES_LUMINARIA)[situacaoLuminaria(p)];
 
 // Formas no sistema do bloco, com comprimento total = 1.
@@ -194,7 +198,8 @@ export function pecasDoPonto(p, { tinta = TINTA, fundo = '#fff', opFundo = 0.6 }
   const tipo = tipoPoste(p);
   const f = formasDoBloco(tipo);
   const corEq = corEquipamento(p);
-  const cor = (c) => ({ tinta, verde: VERDE_FIBRA, fundo }[c] || c || null);
+  const novo = posteNovo(p);
+  const cor = (c) => ({ tinta: novo ? VERMELHO : tinta, verde: novo ? VERMELHO : VERDE_FIBRA, fundo }[c] || c || null);
   const pecas = f.poste.map((x) => ({
     ...x, traco: cor(x.traco), preench: cor(x.preench), opacidade: x.preench === 'fundo' ? opFundo : 1,
   }));
@@ -426,11 +431,11 @@ export function svgSimbolo(px = 40, ponto = {}, cores = {}) {
 }
 
 // Só o poste (botões de escolha do tipo). "Sem poste" mostra um X tracejado.
-export function svgPoste(tipo, px = 34) {
+export function svgPoste(tipo, px = 34, situacao = 'existente') {
   if (tipo === SEM_POSTE) {
     return `<svg viewBox="-20 -20 40 40" width="${px}" height="${px}" aria-hidden="true"><circle r="17" fill="none" stroke="${TINTA}" stroke-width="1.6" stroke-dasharray="4 3"/><path d="M-9 -9L9 9M9 -9L-9 9" stroke="${TINTA}" stroke-width="1.6"/></svg>`;
   }
-  const pecas = pecasDoPonto({ tipo_poste: tipo, qtd_luminarias: 0 }, { opFundo: 1 });
+  const pecas = pecasDoPonto({ tipo_poste: tipo, qtd_luminarias: 0, situacao_poste: situacao }, { opFundo: 1 });
   return svgPecas(pecas, { viewBox: '-20 -20 40 40', largura: px, altura: px, escalaPeso: 0.9 });
 }
 

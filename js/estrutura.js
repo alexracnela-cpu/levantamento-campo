@@ -2,7 +2,19 @@
 // Só desenho de referência: não bloqueia os toques no mapa (dá para marcar ponto dentro dela).
 import { emMetros, esc } from './util.js';
 
-export const COR_ESTRUTURA = '#7a3fb0';
+export const COR_ESTRUTURA = '#7a3fb0'; // cor padrão (roxo)
+// cores que o motoqueiro pode escolher para cada estrutura
+export const CORES_ESTRUTURA = {
+  '#7a3fb0': 'Roxo', '#1565c0': 'Azul', '#2e7d32': 'Verde', '#ef6c00': 'Laranja',
+  '#c62828': 'Vermelho', '#6d4c41': 'Marrom', '#546e7a': 'Cinza', '#212121': 'Preto',
+};
+export const corEstrutura = (e) => {
+  const c = String(e?.cor || '').toLowerCase();
+  return CORES_ESTRUTURA[c] ? c : COR_ESTRUTURA;
+};
+export const nomeCorEstrutura = (e) => CORES_ESTRUTURA[corEstrutura(e)];
+// '#7a3fb0' -> 'rgba(122,63,176,a)'
+export const corComTransparencia = (hex, a) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',')},${a})`;
 // atalhos que preenchem o nome (ele pode digitar qualquer outro)
 export const SUGESTOES_ESTRUTURA = ['Prédio', 'Quadra', 'Campo', 'Praça', 'Escola', 'Igreja', 'Estacionamento'];
 
@@ -77,8 +89,8 @@ export function girar(pontos, graus) {
   });
 }
 
-export function svgEstrutura(largura = 26, altura = 16) {
-  return `<svg width="${largura}" height="${altura}" viewBox="0 0 26 16" aria-hidden="true"><polygon points="2,14 4,3 16,1 24,6 22,14" fill="${COR_ESTRUTURA}" fill-opacity=".18" stroke="${COR_ESTRUTURA}" stroke-width="2"/></svg>`;
+export function svgEstrutura(largura = 26, altura = 16, cor = COR_ESTRUTURA) {
+  return `<svg width="${largura}" height="${altura}" viewBox="0 0 26 16" aria-hidden="true"><polygon points="2,14 4,3 16,1 24,6 22,14" fill="${cor}" fill-opacity=".18" stroke="${cor}" stroke-width="2"/></svg>`;
 }
 
 export class EstruturaNoMapa {
@@ -92,7 +104,13 @@ export class EstruturaNoMapa {
     this.vertices = [];
     this.forma = L.polygon(this.est.pontos, this.estilo()).addTo(mapa);
     this.rotulo = L.marker(this.centro(), { icon: this.icone(), zIndexOffset: 400, keyboard: false }).addTo(mapa);
-    this.rotulo.on('click', (e) => { L.DomEvent.stopPropagation(e); this.aoTocar?.(this); });
+    this.rotulo.on('click', (e) => { L.DomEvent.stopPropagation(e); this.aoTocar?.(this, this.lugarDoToque(e)); });
+  }
+
+  // lugar exato do toque (o evento do marcador traz a posição do marcador, não a do dedo)
+  lugarDoToque(e) {
+    const ll = e.originalEvent ? this.mapa.mouseEventToLatLng(e.originalEvent) : e.latlng;
+    return ll ? [ll.lat, ll.lng] : this.centro();
   }
 
   centro() { return this.est.pontos.length ? centroDe(this.est.pontos) : [0, 0]; }
@@ -101,8 +119,8 @@ export class EstruturaNoMapa {
 
   estilo() {
     return {
-      color: COR_ESTRUTURA, weight: this.selecionada ? 4 : 2.5, opacity: 0.95,
-      fillColor: COR_ESTRUTURA, fillOpacity: this.selecionada ? 0.22 : 0.12,
+      color: corEstrutura(this.est), weight: this.selecionada ? 4 : 2.5, opacity: 0.95,
+      fillColor: corEstrutura(this.est), fillOpacity: this.selecionada ? 0.22 : 0.12,
       dashArray: this.est.pontos.length < 3 ? '6 5' : null, interactive: false,
     };
   }
@@ -110,7 +128,7 @@ export class EstruturaNoMapa {
   icone() {
     const n = this.est.pontos.length;
     const txt = n >= 3 ? `${esc(nomeEstrutura(this.est))}` : `${esc(nomeEstrutura(this.est))} · ${n}/3`;
-    return L.divIcon({ className: `rotulo-estrutura${this.selecionada ? ' ativo' : ''}`, html: `<span>${txt}</span>`, iconSize: null });
+    return L.divIcon({ className: `rotulo-estrutura${this.selecionada ? ' ativo' : ''}`, html: `<span style="--cor-est:${corEstrutura(this.est)}">${txt}</span>`, iconSize: null });
   }
 
   desenhar() {
@@ -137,7 +155,7 @@ export class EstruturaNoMapa {
         this.rotulo.setLatLng(this.centro());
       });
       m.on('dragend', () => { this.criarVertices(); this.aoMudar?.(this, i); });
-      m.on('click', (e) => { L.DomEvent.stopPropagation(e); this.aoTocar?.(this); });
+      m.on('click', (e) => { L.DomEvent.stopPropagation(e); this.aoTocar?.(this, this.lugarDoToque(e)); });
       return m;
     });
   }

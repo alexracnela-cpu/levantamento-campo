@@ -4,9 +4,9 @@
 
 import { api } from './api.js';
 import { montarRelatorio } from './relatorio.js';
-import { nomeEstrutura, areaM2, perimetroM } from './estrutura.js';
+import { nomeEstrutura, nomeCorEstrutura, areaM2, perimetroM } from './estrutura.js';
 import { distanciaCota } from './cota.js';
-import { tipoPoste, nomePoste, equipamento, EQUIPAMENTOS, nomeSituacao } from './simbolo.js';
+import { tipoPoste, nomePoste, equipamento, EQUIPAMENTOS, nomeSituacao, SITUACOES_POSTE, situacaoPoste } from './simbolo.js';
 import { comprimentoM, medidaInformada, TIPOS, SITUACOES, nomeCabo } from './rede.js';
 import { abrirModal, confirmar, seloStatus } from './comum.js';
 import { Zip, baixarBlob } from './zip.js';
@@ -108,10 +108,10 @@ async function adicionarDemanda(zip, tarefa, equipe, progresso) {
   await zip.adicionar(`${pasta}/relatorio.html`, html);
 
   await zip.adicionar(`${pasta}/pontos.csv`, csv([
-    ['Nº', 'Plaqueta', 'Latitude', 'Longitude', 'Poste', 'Poste (altura/esforço)', 'Equipamento', 'Situação', 'Quantidade',
+    ['Nº', 'Plaqueta', 'Latitude', 'Longitude', 'Poste', 'Poste (altura/esforço)', 'Poste existente/novo', 'Equipamento', 'Situação', 'Quantidade',
       'Tamanho (m)', 'Rumo (°)', 'Fora da área', 'Fotos', 'Observações', 'Registrado em'],
     ...pontos.map((p, i) => [i + 1, p.plaqueta, num(p.lat, 7), num(p.lng, 7), nomePoste(tipoPoste(p)), p.poste || '',
-      EQUIPAMENTOS[equipamento(p)], nomeSituacao(p), p.qtd_luminarias ?? 1, num(p.tamanho_m, 1), Math.round(p.rotacao),
+      tipoPoste(p) === 'sem_poste' ? '' : SITUACOES_POSTE[situacaoPoste(p)], EQUIPAMENTOS[equipamento(p)], nomeSituacao(p), p.qtd_luminarias ?? 1, num(p.tamanho_m, 1), Math.round(p.rotacao),
       p.fora_da_area ? 'sim' : 'não', fotos.filter((f) => f.ponto_id === p.id).length, p.observacoes, horaBR(p.criado_em)]),
   ]));
   if (redes.length) {
@@ -123,8 +123,8 @@ async function adicionarDemanda(zip, tarefa, equipe, progresso) {
   }
   if (estruturas.length) {
     await zip.adicionar(`${pasta}/estruturas.csv`, csv([
-      ['Nº', 'Nome', 'Cantos', 'Área (m²)', 'Perímetro (m)', 'Cantos (lat lng; …)', 'Observações'],
-      ...estruturas.map((e, i) => [i + 1, nomeEstrutura(e), (e.pontos || []).length, num(areaM2(e.pontos), 1), num(perimetroM(e.pontos), 1),
+      ['Nº', 'Nome', 'Cor', 'Cantos', 'Área (m²)', 'Perímetro (m)', 'Cantos (lat lng; …)', 'Observações'],
+      ...estruturas.map((e, i) => [i + 1, nomeEstrutura(e), nomeCorEstrutura(e), (e.pontos || []).length, num(areaM2(e.pontos), 1), num(perimetroM(e.pontos), 1),
         (e.pontos || []).map(([la, ln]) => `${la.toFixed(7)} ${ln.toFixed(7)}`).join('; '), e.observacoes]),
     ]));
   }

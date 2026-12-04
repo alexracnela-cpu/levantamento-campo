@@ -3,11 +3,11 @@
 import { api } from './api.js';
 import { criarMapa, desenharArea, DesenhoDeArea } from './mapa.js';
 import {
-  SimboloNoMapa, tipoPoste, nomePoste, nomeSituacao, equipamento,
+  SimboloNoMapa, tipoPoste, nomePoste, nomeSituacao, equipamento, posteNovo,
 } from './simbolo.js';
 import { montarRelatorio } from './relatorio.js';
 import {
-  EstruturaNoMapa, nomeEstrutura, formatarArea, svgEstrutura, areaM2,
+  EstruturaNoMapa, nomeEstrutura, formatarArea, svgEstrutura, areaM2, corEstrutura,
 } from './estrutura.js';
 import { CotaNoMapa, textoCota, svgCota } from './cota.js';
 import {
@@ -509,7 +509,7 @@ export async function telaTarefaLider(el, { id }, ctx) {
     });
     $('#n-est', el).textContent = estruturas.length;
     $('#estruturas', el).innerHTML = estruturas.length
-      ? `<ul>${estruturas.map((e) => `<li data-est="${e.id}" class="item-est">${svgEstrutura()} <span>${esc(nomeEstrutura(e))}${e.observacoes ? `<small> · ${esc(e.observacoes)}</small>` : ''}</span> <b>${formatarArea(areaM2(e.pontos))}</b></li>`).join('')}</ul>`
+      ? `<ul>${estruturas.map((e) => `<li data-est="${e.id}" class="item-est">${svgEstrutura(26, 16, corEstrutura(e))} <span>${esc(nomeEstrutura(e))}${e.observacoes ? `<small> · ${esc(e.observacoes)}</small>` : ''}</span> <b>${formatarArea(areaM2(e.pontos))}</b></li>`).join('')}</ul>`
       : '<p class="dica">Nenhuma estrutura desenhada.</p>';
     $$('[data-est]', el).forEach((li) => { li.onclick = () => formasEst.get(li.dataset.est)?.aoTocar(formasEst.get(li.dataset.est)); });
   };
@@ -532,7 +532,7 @@ export async function telaTarefaLider(el, { id }, ctx) {
         <div class="lp-topo"><b>${p.plaqueta ? `Plaqueta ${esc(p.plaqueta)}` : `Ponto ${i + 1}`}</b>
           ${p.fora_da_area ? '<span class="selo selo-alerta">fora da área</span>' : ''}
           <span class="lp-hora">${horaBR(p.criado_em)}</span></div>
-        <div class="lp-meta">${nomePoste(tipoPoste(p))}${p.poste ? ` <b>${esc(p.poste)}</b>` : ''} · <b>${p.qtd_luminarias ?? 1}</b> ${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${nomeSituacao(p).toLowerCase()} · ${String(p.tamanho_m).replace('.', ',')} m · rumo ${Math.round(p.rotacao)}°</div>
+        <div class="lp-meta">${nomePoste(tipoPoste(p))}${posteNovo(p) ? ' <b class="poste-novo">novo</b>' : ''}${p.poste ? ` <b>${esc(p.poste)}</b>` : ''} · <b>${p.qtd_luminarias ?? 1}</b> ${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${nomeSituacao(p).toLowerCase()} · ${String(p.tamanho_m).replace('.', ',')} m · rumo ${Math.round(p.rotacao)}°</div>
         ${p.observacoes ? `<p class="lp-obs">${esc(p.observacoes)}</p>` : ''}
         ${fs.length ? `<div class="miniaturas">${fs.map((f) => (urls[f.path]
     ? `<img src="${urls[f.path]}" data-grande="${urls[f.path]}" alt="Foto do ponto ${i + 1}" loading="lazy">`

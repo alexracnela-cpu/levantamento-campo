@@ -3,7 +3,7 @@
 // rede por trecho e a ficha de cada ponto com as fotos.
 
 import {
-  blocoParaMapa, pecasDoPonto, svgPecas, svgPoste, svgLuminaria, tipoPoste, situacaoLuminaria, nomePoste, nomeSituacao,
+  blocoParaMapa, posteNovo, pecasDoPonto, svgPecas, svgPoste, svgLuminaria, tipoPoste, situacaoLuminaria, nomePoste, nomeSituacao,
   equipamento, EQUIPAMENTOS,
 } from './simbolo.js';
 import {
@@ -13,7 +13,7 @@ import {
   esc, dataBR, horaBR, diasComPessoa,
 } from './util.js';
 import {
-  COR_ESTRUTURA, nomeEstrutura, areaM2, perimetroM, formatarArea, centroDe, svgEstrutura,
+  COR_ESTRUTURA, corEstrutura, corComTransparencia, nomeEstrutura, areaM2, perimetroM, formatarArea, centroDe, svgEstrutura,
 } from './estrutura.js';
 import {
   COR_COTA, textoCota, distanciaCota, temTrena, svgCota,
@@ -217,11 +217,12 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [], cotas
     g.beginPath();
     es.pontos.forEach(([la, ln], i) => { const [x, y] = P(la, ln); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
     g.closePath();
-    g.fillStyle = 'rgba(122,63,176,.14)'; g.fill();
-    g.setLineDash([]); g.lineJoin = 'round'; g.lineWidth = (croqui ? 4 : 3) * K; g.strokeStyle = COR_ESTRUTURA; g.stroke();
+    const corEs = corEstrutura(es);
+    g.fillStyle = corComTransparencia(corEs, 0.14); g.fill();
+    g.setLineDash([]); g.lineJoin = 'round'; g.lineWidth = (croqui ? 4 : 3) * K; g.strokeStyle = corEs; g.stroke();
     const [cla, cln] = centroDe(es.pontos);
     const [x, y] = P(cla, cln);
-    rotulosEst.push({ x, y, txt: croqui ? `${nomeEstrutura(es)} · ${formatarArea(areaM2(es.pontos))}` : nomeEstrutura(es) });
+    rotulosEst.push({ x, y, cor: corEs, txt: croqui ? `${nomeEstrutura(es)} · ${formatarArea(areaM2(es.pontos))}` : nomeEstrutura(es) });
   });
 
   // rede
@@ -472,9 +473,9 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [], cotas
   // desenho: estruturas, rede e por último os números (por cima de tudo)
   rotEst.forEach((r) => {
     g.font = `bold ${Math.round((croqui ? 22 : 16) * K)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = 'rgba(255,255,255,.93)'; g.strokeStyle = COR_ESTRUTURA; g.lineWidth = 2 * K;
+    g.fillStyle = 'rgba(255,255,255,.93)'; g.strokeStyle = r.cor || COR_ESTRUTURA; g.lineWidth = 2 * K;
     g.beginPath(); g.rect(r.x - r.tw / 2, r.y - r.h / 2, r.tw, r.h); g.fill(); g.stroke();
-    g.fillStyle = '#5b2a8c'; g.fillText(r.txt, r.x, r.y + 1);
+    g.fillStyle = r.cor || COR_ESTRUTURA; g.fillText(r.txt, r.x, r.y + 1);
   });
   rotRede.forEach((r) => {
     if (r.longe) { // rótulo afastado: fio até o trecho
@@ -553,7 +554,7 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [], cotas
 // ------------------------------------------------------------------
 const coord = (p) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
 
-const tipoTexto = (p) => nomePoste(tipoPoste(p));
+const tipoTexto = (p) => `${nomePoste(tipoPoste(p))}${posteNovo(p) ? ' <b class="novo">novo</b>' : ''}`;
 const lumTexto = (p) => `${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${nomeSituacao(p).toLowerCase()}`;
 
 function svgPontoPequeno(p) {
@@ -664,6 +665,7 @@ export async function montarRelatorio({ tarefa, equipe, pontos, fotos, urls, red
   tr:nth-child(even) td { background: #f6f9fd; }
   tr { break-inside: avoid; }
   .fora { color: #b45309; font-weight: 700; }
+  .novo { color: #e00000; }
   .ficha { border: 1px solid #cddcee; border-radius: 6px; padding: 10px 12px; margin: 0 0 10px; break-inside: avoid; }
   .ficha.longa { break-inside: auto; }
   .ficha-cab { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
@@ -706,14 +708,17 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
   <div class="mapa">${mapa ? `<img src="${mapa}" alt="Mapa do levantamento">` : '<p class="sem-fotos">Mapa indisponível.</p>'}</div>
   <div class="legenda">
     <span><svg width="26" height="12"><rect x="1" y="1" width="24" height="10" fill="rgba(31,99,173,.08)" stroke="${AZUL}" stroke-width="2" stroke-dasharray="5 3"/></svg> Área do levantamento</span>
-    ${[...new Set(pontos.map(tipoPoste))].map((t) => `<span>${svgPoste(t, 20)} ${t === 'sem_poste' ? 'Sem poste' : `Poste ${nomePoste(t).toLowerCase()}`}</span>`).join('')}
+    ${[...new Set(pontos.map((p) => `${tipoPoste(p)}|${posteNovo(p) ? 'novo' : 'existente'}`))].map((k) => {
+    const [t, sit] = k.split('|');
+    return `<span>${svgPoste(t, 20, sit)} ${t === 'sem_poste' ? 'Sem poste' : `Poste ${nomePoste(t).toLowerCase()}${sit === 'novo' ? ' novo' : ''}`}</span>`;
+  }).join('')}
     ${[...new Set(pontos.map((p) => `${equipamento(p)}|${situacaoLuminaria(p)}`))].map((k) => {
     const [eq, sit] = k.split('|');
     return `<span>${svgLuminaria(sit, 12, eq)} ${EQUIPAMENTOS[eq]} ${nomeSituacao({ equipamento: eq, luminaria: sit }).toLowerCase()}</span>`;
   }).join('')}
     ${pontos.length ? '' : `<span>${svgPontoPequeno({})} Ponto (em escala real)</span>`}
     <span><i class="num">1</i> Número do ponto</span>
-    ${estruturas.length ? `<span>${svgEstrutura(26, 14)} Estrutura (nome e área)</span>` : ''}
+    ${estruturas.length ? `<span>${[...new Set(estruturas.map(corEstrutura))].map((c) => svgEstrutura(26, 14, c)).join('')} Estrutura (nome e área)</span>` : ''}
     ${cotas.length ? `<span>${svgCota(26, 14)} Cota (medida; "≈" = medida pelo mapa)</span>` : ''}
     ${Object.keys(TIPOS).map((t) => Object.keys(SITUACOES).map((sit) => `<span>${linhaRede(t, sit)} ${TIPOS[t]} ${SITUACOES[sit].toLowerCase()}</span>`).join('')).join('')}
   </div>

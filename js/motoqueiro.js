@@ -6,7 +6,7 @@ import { criarMapa, desenharArea, MinhaPosicao } from './mapa.js';
 import {
   SimboloNoMapa, limitarTamanho, normalizarRumo, svgSimbolo, TAMANHO_PADRAO,
   TIPOS_POSTE, SITUACOES_LUMINARIA, EQUIPAMENTOS, SEM_POSTE, svgPoste, svgLuminaria,
-  tipoPoste, situacaoLuminaria, equipamento, nomePoste, nomeSituacao,
+  tipoPoste, situacaoLuminaria, equipamento, nomePoste, nomeSituacao, SITUACOES_POSTE, situacaoPoste, posteNovo,
 } from './simbolo.js';
 import { abrirModal, confirmar, verOficio, guardarOficio, seloStatus } from './comum.js';
 import {
@@ -18,6 +18,7 @@ import {
 } from './cota.js';
 import {
   EstruturaNoMapa, SUGESTOES_ESTRUTURA, nomeEstrutura, formatarArea, svgEstrutura, proximoNome, levarPara, girar,
+  CORES_ESTRUTURA, corEstrutura,
 } from './estrutura.js';
 import {
   RedeNoMapa, TIPOS, SITUACOES, CABOS, CORES, svgLinha, formatarMetros, metragemRede, medidaInformada,
@@ -36,16 +37,18 @@ const escolhaGuardada = () => {
     equipamento: eq,
     tipo_poste: tipoPoste({ tipo_poste: localStorage.getItem('rondaluz-tipo-poste'), equipamento: eq }),
     luminaria: situacaoLuminaria({ luminaria: localStorage.getItem('rondaluz-luminaria') }),
+    situacao_poste: localStorage.getItem('rondaluz-situacao-poste') === 'novo' ? 'novo' : 'existente',
   };
 };
 const guardarEscolha = (e) => {
   localStorage.setItem('rondaluz-equipamento', e.equipamento);
   localStorage.setItem('rondaluz-tipo-poste', e.tipo_poste);
   localStorage.setItem('rondaluz-luminaria', e.luminaria);
+  localStorage.setItem('rondaluz-situacao-poste', e.situacao_poste === 'novo' ? 'novo' : 'existente');
 };
 
 // Desenha os botões de escolha dentro de "caixa" e redesenha a cada toque.
-// aoEscolher recebe a escolha completa { equipamento, tipo_poste, luminaria }.
+// aoEscolher recebe a escolha completa { equipamento, tipo_poste, situacao_poste, luminaria }.
 function montarEscolha(caixa, inicial, aoEscolher) {
   const atual = { ...inicial };
   const desenhar = () => {
@@ -55,8 +58,11 @@ function montarEscolha(caixa, inicial, aoEscolher) {
         ${Object.entries(EQUIPAMENTOS).map(([v, nome]) => `<button type="button" data-equipamento="${v}" aria-pressed="${atual.equipamento === v}">${svgLuminaria(atual.luminaria, 16, v)} ${nome}</button>`).join('')}
       </div>
       <div class="escolha-poste ${proj ? 'com-sem-poste' : ''}" role="group" aria-label="Tipo de poste">
-        ${postes.map((v) => `<button type="button" data-tipo-poste="${v}" aria-pressed="${atual.tipo_poste === v}">${svgPoste(v, 34)}<span>${nomePoste(v)}</span></button>`).join('')}
+        ${postes.map((v) => `<button type="button" data-tipo-poste="${v}" aria-pressed="${atual.tipo_poste === v}">${svgPoste(v, 34, atual.situacao_poste)}<span>${nomePoste(v)}</span></button>`).join('')}
       </div>
+      ${atual.tipo_poste === SEM_POSTE ? '' : `<div class="seg escolha-sit-poste" role="group" aria-label="Poste existente ou novo">
+        ${Object.entries(SITUACOES_POSTE).map(([v, nome]) => `<button type="button" data-situacao-poste="${v}" aria-pressed="${atual.situacao_poste === v}">${svgPoste(atual.tipo_poste, 18, v)} Poste ${nome.toLowerCase()}</button>`).join('')}
+      </div>`}
       <div class="seg escolha-lum" role="group" aria-label="Existente ou novo">
         ${Object.keys(SITUACOES_LUMINARIA).map((v) => `<button type="button" data-luminaria="${v}" aria-pressed="${atual.luminaria === v}">${svgLuminaria(v, 16, atual.equipamento)} ${nomeSituacao({ ...atual, luminaria: v })}</button>`).join('')}
       </div>`;
@@ -69,6 +75,7 @@ function montarEscolha(caixa, inicial, aoEscolher) {
     $$('[data-equipamento]', caixa).forEach((b) => { b.onclick = () => mudar('equipamento', b.dataset.equipamento); });
     $$('[data-tipo-poste]', caixa).forEach((b) => { b.onclick = () => mudar('tipo_poste', b.dataset.tipoPoste); });
     $$('[data-luminaria]', caixa).forEach((b) => { b.onclick = () => mudar('luminaria', b.dataset.luminaria); });
+    $$('[data-situacao-poste]', caixa).forEach((b) => { b.onclick = () => mudar('situacao_poste', b.dataset.situacaoPoste); });
   };
   desenhar();
 }
@@ -252,7 +259,7 @@ export async function telaCampo(el, { id }, ctx) {
   // ---- poste e luminária do próximo ponto
   const desenharProximo = () => {
     const e = escolhaGuardada();
-    $('#b-proximo', el).innerHTML = `<small>Próximo ponto</small>${svgPoste(e.tipo_poste, 22)}<b>${nomePoste(e.tipo_poste)}</b>
+    $('#b-proximo', el).innerHTML = `<small>Próximo ponto</small>${svgPoste(e.tipo_poste, 22, situacaoPoste(e))}<b>${nomePoste(e.tipo_poste)}${posteNovo(e) ? ' novo' : ''}</b>
       ${svgLuminaria(e.luminaria, 12, e.equipamento)}<b>${EQUIPAMENTOS[e.equipamento]} ${nomeSituacao(e).toLowerCase()}</b><span class="chip-trocar">trocar</span>`;
   };
   desenharProximo();
@@ -387,10 +394,11 @@ export async function telaCampo(el, { id }, ctx) {
   const criarEstrutura = (e) => {
     const es = new EstruturaNoMapa(mapa, e, {
       editavel: !travada,
-      aoTocar: (alvo) => {
+      aoTocar: (alvo, ll) => {
         if (travada) { aviso(`${nomeEstrutura(alvo.est)} · ${formatarArea(alvo.area)}. Demanda entregue: só consulta.`); return; }
         if (desenhandoCota) { adicionarPontoCota(alvo.centro()); return; }
-        if (posEst) { posicionarEst(alvo.centro()); return; }
+        // copiar/mover: vale o lugar do toque, mesmo em cima de uma estrutura (senão a cópia nasce em cima da original)
+        if (posEst) { posicionarEst(ll || alvo.centro()); return; }
         if (desenhando || desenhandoEst) return;
         selecionarEstrutura(alvo);
       },
@@ -458,7 +466,7 @@ export async function telaCampo(el, { id }, ctx) {
     const fs = fotosServidor.get(p.id) || [];
     const { caixa, fechar } = abrirModal(`<h3>${p.plaqueta ? `Plaqueta ${esc(p.plaqueta)}` : `Ponto ${numeroDo(p.id)}`}</h3>
       <p class="dica">🔒 Demanda entregue: só consulta.</p>
-      <p>${esc(nomePoste(tipoPoste(p)))}${p.poste ? ` <b>${esc(p.poste)}</b>` : ''} · <b>${p.qtd_luminarias ?? 1}</b> ${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${esc(nomeSituacao(p).toLowerCase())}</p>
+      <p>${esc(nomePoste(tipoPoste(p)))}${posteNovo(p) ? ' <b class="poste-novo">novo</b>' : ''}${p.poste ? ` <b>${esc(p.poste)}</b>` : ''} · <b>${p.qtd_luminarias ?? 1}</b> ${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${esc(nomeSituacao(p).toLowerCase())}</p>
       ${p.observacoes ? `<p class="lp-obs">${esc(p.observacoes)}</p>` : ''}
       ${fs.length ? `<div class="miniaturas">${fs.filter((f) => f.url).map((f) => `<img src="${f.url}" alt="Foto">`).join('')}</div>` : ''}
       <div class="linha-botoes"><button class="btn primario" id="m-ok">OK</button></div>`);
@@ -642,7 +650,7 @@ export async function telaCampo(el, { id }, ctx) {
       ficha.innerHTML = `
         <div class="ficha-alca"></div>
         <div class="ficha-topo">
-          <div class="ficha-titulo">${svgEstrutura(30, 18)}<b>${copiar ? 'Copiar' : 'Mover'} "${esc(nomeEstrutura(e))}"</b></div>
+          <div class="ficha-titulo">${svgEstrutura(30, 18, corEstrutura(e))}<b>${copiar ? 'Copiar' : 'Mover'} "${esc(nomeEstrutura(e))}"</b></div>
           <span class="medida-est">${formatarArea(es.area)}</span>
         </div>
         <p class="ficha-dica">${copiar
@@ -658,7 +666,7 @@ export async function telaCampo(el, { id }, ctx) {
     ficha.innerHTML = `
       <div class="ficha-alca"></div>
       <div class="ficha-topo">
-        <div class="ficha-titulo">${svgEstrutura(30, 18)}<b>${desenhandoEst ? 'Nova estrutura' : 'Estrutura'}</b></div>
+        <div class="ficha-titulo">${svgEstrutura(30, 18, corEstrutura(e))}<b>${desenhandoEst ? 'Nova estrutura' : 'Estrutura'}</b></div>
         <span class="medida-est" id="e-medida">${n >= 3 ? formatarArea(es.area) : `${n}/3 cantos`}</span>
         <button class="btn primario" id="e-pronto">${desenhandoEst ? 'Concluir' : 'Pronto'}</button>
       </div>
@@ -667,6 +675,10 @@ export async function telaCampo(el, { id }, ctx) {
         <input id="e-nome" maxlength="80" autocomplete="off" placeholder="Ex.: Prédio da escola, Quadra 12, Campo do bairro" value="${esc(e.nome || '')}"></label>
       <div class="cabos sugestoes-est" role="group" aria-label="Sugestões de nome">
         ${SUGESTOES_ESTRUTURA.map((t) => `<button type="button" data-sug="${esc(t)}" aria-pressed="${e.nome === t}">${esc(t)}</button>`).join('')}
+      </div>`}
+      ${desenhandoEst && n < 3 ? '' : `<div class="cores-est" role="group" aria-label="Cor da estrutura">
+        <span>Cor</span>
+        ${Object.entries(CORES_ESTRUTURA).map(([c, nome]) => `<button type="button" data-cor="${c}" aria-pressed="${corEstrutura(e) === c}" title="${nome}" aria-label="${nome}" style="--cor-est:${c}"></button>`).join('')}
       </div>`}
       ${desenhandoEst ? '' : `<div class="girar-est" role="group" aria-label="Girar a estrutura">
         <span>Girar</span>
@@ -697,6 +709,15 @@ export async function telaCampo(el, { id }, ctx) {
     $$('[data-sug]', ficha).forEach((b) => {
       b.onpointerdown = (ev) => ev.preventDefault();
       b.onclick = () => { campoNome.value = b.dataset.sug; campoNome.oninput(); salvarSeValida(); };
+    });
+    $$('[data-cor]', ficha).forEach((b) => {
+      b.onclick = () => {
+        es.atualizar({ cor: b.dataset.cor }); // redesenha no mapa
+        localStorage.setItem('rondaluz-cor-estrutura', b.dataset.cor); // a próxima estrutura nasce com ela
+        $$('[data-cor]', ficha).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        const ic = $('.ficha-titulo svg', ficha); if (ic) ic.outerHTML = svgEstrutura(30, 18, b.dataset.cor);
+        salvarSeValida();
+      };
     });
     let tObs;
     const campoObs = $('#e-obs', ficha);
@@ -912,7 +933,7 @@ export async function telaCampo(el, { id }, ctx) {
       $('#f-poste-linha', ficha).hidden = semPoste;
     };
     montarEscolha($('.ficha-escolha', ficha), {
-      equipamento: equipamento(p), tipo_poste: tipoPoste(p), luminaria: situacaoLuminaria(p),
+      equipamento: equipamento(p), tipo_poste: tipoPoste(p), situacao_poste: situacaoPoste(p), luminaria: situacaoLuminaria(p),
     }, (e) => {
       s.atualizar(e); // redesenha o símbolo no mapa
       guardarEscolha(e); // e vale para os próximos pontos
@@ -1080,7 +1101,7 @@ export async function telaCampo(el, { id }, ctx) {
       return;
     }
     const nova = criarEstrutura({
-      id: novoId(), tarefa_id: id, nome: proximoNome(es.est.nome), pontos, observacoes: es.est.observacoes || '',
+      id: novoId(), tarefa_id: id, nome: proximoNome(es.est.nome), cor: corEstrutura(es.est), pontos, observacoes: es.est.observacoes || '',
     });
     salvarEstrutura(nova.est);
     atualizarResumo();
@@ -1104,7 +1125,9 @@ export async function telaCampo(el, { id }, ctx) {
     selecionar(null);
     estAntes = [];
     desenhandoEst = true;
-    selecionarEstrutura(criarEstrutura({ id: novoId(), tarefa_id: id, nome: '', pontos: [], observacoes: '' }));
+    selecionarEstrutura(criarEstrutura({
+      id: novoId(), tarefa_id: id, nome: '', cor: corEstrutura({ cor: localStorage.getItem('rondaluz-cor-estrutura') }), pontos: [], observacoes: '',
+    }));
     if (gps.ultima) {
       // deixa a posição do GPS na parte de cima, acima da ficha
       seguir = false;

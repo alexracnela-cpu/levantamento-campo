@@ -2,7 +2,8 @@
 
 import { sb } from './api.js';
 import { local } from './store.js';
-import { tipoPoste, situacaoLuminaria, equipamento } from './simbolo.js';
+import { tipoPoste, situacaoLuminaria, equipamento, situacaoPoste } from './simbolo.js';
+import { corEstrutura } from './estrutura.js';
 
 const ouvintes = new Set();
 let rodando = false;
@@ -39,6 +40,7 @@ export async function salvarPonto(ponto) {
     qtd_luminarias: Number.isFinite(ponto.qtd_luminarias) ? ponto.qtd_luminarias : 1,
     equipamento: equipamento(ponto),
     tipo_poste: tipoPoste(ponto),
+    situacao_poste: situacaoPoste(ponto),
     luminaria: situacaoLuminaria(ponto),
     observacoes: ponto.observacoes || '',
     fora_da_area: !!ponto.fora_da_area,
@@ -96,6 +98,7 @@ export async function salvarEstrutura(est) {
     id: est.id,
     tarefa_id: est.tarefa_id,
     nome: String(est.nome || '').trim(),
+    cor: corEstrutura(est),
     pontos: est.pontos,
     observacoes: est.observacoes || '',
   };
