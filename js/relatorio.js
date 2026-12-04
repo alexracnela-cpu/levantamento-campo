@@ -3,7 +3,7 @@
 // rede por trecho e a ficha de cada ponto com as fotos.
 
 import {
-  blocoParaMapa, posteNovo, pecasDoPonto, svgPecas, svgPoste, svgLuminaria, tipoPoste, situacaoLuminaria, nomePoste, nomeSituacao,
+  blocoParaMapa, posteNovo, soPoste, textoEquipamento, pecasDoPonto, svgPecas, svgPoste, svgLuminaria, tipoPoste, situacaoLuminaria, nomePoste, nomeSituacao,
   equipamento, EQUIPAMENTOS,
 } from './simbolo.js';
 import {
@@ -555,7 +555,6 @@ export async function mapaEstatico({ area, pontos, redes, estruturas = [], cotas
 const coord = (p) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
 
 const tipoTexto = (p) => `${nomePoste(tipoPoste(p))}${posteNovo(p) ? ' <b class="novo">novo</b>' : ''}`;
-const lumTexto = (p) => `${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${nomeSituacao(p).toLowerCase()}`;
 
 function svgPontoPequeno(p) {
   return svgPecas(pecasDoPonto({ ...p, rotacao: 90, qtd_luminarias: 1 }, { tinta: AZUL, opFundo: 1 }), {
@@ -712,7 +711,7 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
     const [t, sit] = k.split('|');
     return `<span>${svgPoste(t, 20, sit)} ${t === 'sem_poste' ? 'Sem poste' : `Poste ${nomePoste(t).toLowerCase()}${sit === 'novo' ? ' novo' : ''}`}</span>`;
   }).join('')}
-    ${[...new Set(pontos.map((p) => `${equipamento(p)}|${situacaoLuminaria(p)}`))].map((k) => {
+    ${[...new Set(pontos.filter((p) => !soPoste(p)).map((p) => `${equipamento(p)}|${situacaoLuminaria(p)}`))].map((k) => {
     const [eq, sit] = k.split('|');
     return `<span>${svgLuminaria(sit, 12, eq)} ${EQUIPAMENTOS[eq]} ${nomeSituacao({ equipamento: eq, luminaria: sit }).toLowerCase()}</span>`;
   }).join('')}
@@ -733,7 +732,7 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
 
   <h2>Pontos levantados</h2>
   ${pontos.length ? `<table><thead><tr><th>Nº</th>${folhas.length ? '<th>Quadro</th>' : ''}<th>Plaqueta</th><th>Poste</th><th>Lum.</th><th>Coordenadas (lat, long)</th><th>Tamanho / rumo</th><th>Fotos</th><th>Observações</th></tr></thead><tbody>
-    ${pontos.map((p, i) => `<tr><td><b>${i + 1}</b></td>${folhas.length ? `<td>${folhaDoPonto(p)}</td>` : ''}<td>${p.plaqueta ? esc(p.plaqueta) : '<span class="fora">sem plaqueta</span>'}</td><td>${tipoTexto(p)}${p.poste ? ` · ${esc(p.poste)}` : ''}</td><td>${p.qtd_luminarias ?? 1} ${lumTexto(p)}</td>
+    ${pontos.map((p, i) => `<tr><td><b>${i + 1}</b></td>${folhas.length ? `<td>${folhaDoPonto(p)}</td>` : ''}<td>${p.plaqueta ? esc(p.plaqueta) : '<span class="fora">sem plaqueta</span>'}</td><td>${tipoTexto(p)}${p.poste ? ` · ${esc(p.poste)}` : ''}</td><td>${textoEquipamento(p)}</td>
       <td>${coord(p)}${p.fora_da_area ? '<br><span class="fora">fora da área</span>' : ''}</td>
       <td>${String(p.tamanho_m).replace('.', ',')} m · ${Math.round(p.rotacao)}°</td><td>${fotosDo(p.id).length}</td>
       <td>${esc(p.observacoes || '—')}</td></tr>`).join('')}
@@ -761,7 +760,7 @@ ${previa ? '<div class="marca-dagua">PRÉVIA</div>' : ''}
     const fs = fotosDo(p.id);
     return `<div class="ficha ${fs.length > 2 ? 'longa' : ''}">
       <div class="ficha-cab"><i class="num">${i + 1}</i><h3>${nome(p, i)}</h3>${p.fora_da_area ? '<span class="selo previa">fora da área</span>' : ''}</div>
-      <div class="dados">Poste: <b>${tipoTexto(p)}${p.poste ? ` ${esc(p.poste)}` : ''}</b> · ${equipamento(p) === 'projetor' ? 'Projetores' : 'Luminárias'}: <b>${p.qtd_luminarias ?? 1} ${nomeSituacao(p).toLowerCase()}</b> · Coordenadas: <b>${coord(p)}</b> · Tamanho: <b>${String(p.tamanho_m).replace('.', ',')} m</b> · Rumo: <b>${Math.round(p.rotacao)}°</b> · Registrado em ${horaBR(p.criado_em)}</div>
+      <div class="dados">Poste: <b>${tipoTexto(p)}${p.poste ? ` ${esc(p.poste)}` : ''}</b> · ${soPoste(p) ? 'Luminárias: <b>nenhuma (só poste)</b>' : `${equipamento(p) === 'projetor' ? 'Projetores' : 'Luminárias'}: <b>${p.qtd_luminarias ?? 1} ${nomeSituacao(p).toLowerCase()}</b>`} · Coordenadas: <b>${coord(p)}</b> · Tamanho: <b>${String(p.tamanho_m).replace('.', ',')} m</b> · Rumo: <b>${Math.round(p.rotacao)}°</b> · Registrado em ${horaBR(p.criado_em)}</div>
       ${p.observacoes ? `<div class="obs">${esc(p.observacoes)}</div>` : '<div class="dados">Sem observações.</div>'}
       ${fs.length ? `<div class="fotos">${fs.map((f, k) => `<figure><img src="${urls[f.path]}" alt="Foto ${k + 1}"><figcaption>Foto ${k + 1} · ${horaBR(f.criado_em)}</figcaption></figure>`).join('')}</div>` : '<p class="sem-fotos">Sem fotos.</p>'}
     </div>`;

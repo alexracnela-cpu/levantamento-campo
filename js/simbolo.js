@@ -238,6 +238,12 @@ export function qtdLuminarias(p) {
   return Number.isFinite(n) ? Math.max(0, Math.min(MAX_LUMINARIAS, n)) : 1;
 }
 
+// Só o poste, sem luminária nem projetor (quantidade 0).
+export const soPoste = (p) => qtdLuminarias(p) === 0 && tipoPoste(p) !== SEM_POSTE;
+// "2 lum. existente", "1 proj. novo" ou "sem luminária"
+export const textoEquipamento = (p) => (soPoste(p) ? 'sem luminária'
+  : `${qtdLuminarias(p)} ${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${nomeSituacao(p).toLowerCase()}`);
+
 // Braços com luminária, já girados no sistema do bloco: um por luminária,
 // repartidos por igual (2 = opostos, 3 = a cada 120°, 4 = em cruz). O primeiro segue o rumo.
 export function bracosDoPonto(formas, n) {

@@ -7,6 +7,7 @@ import {
   SimboloNoMapa, limitarTamanho, normalizarRumo, svgSimbolo, TAMANHO_PADRAO,
   TIPOS_POSTE, SITUACOES_LUMINARIA, EQUIPAMENTOS, SEM_POSTE, svgPoste, svgLuminaria,
   tipoPoste, situacaoLuminaria, equipamento, nomePoste, nomeSituacao, SITUACOES_POSTE, situacaoPoste, posteNovo,
+  soPoste, textoEquipamento,
 } from './simbolo.js';
 import { abrirModal, confirmar, verOficio, guardarOficio, seloStatus } from './comum.js';
 import {
@@ -38,6 +39,7 @@ const escolhaGuardada = () => {
     tipo_poste: tipoPoste({ tipo_poste: localStorage.getItem('rondaluz-tipo-poste'), equipamento: eq }),
     luminaria: situacaoLuminaria({ luminaria: localStorage.getItem('rondaluz-luminaria') }),
     situacao_poste: localStorage.getItem('rondaluz-situacao-poste') === 'novo' ? 'novo' : 'existente',
+    qtd_luminarias: localStorage.getItem('rondaluz-so-poste') === '1' ? 0 : 1,
   };
 };
 const guardarEscolha = (e) => {
@@ -45,17 +47,21 @@ const guardarEscolha = (e) => {
   localStorage.setItem('rondaluz-tipo-poste', e.tipo_poste);
   localStorage.setItem('rondaluz-luminaria', e.luminaria);
   localStorage.setItem('rondaluz-situacao-poste', e.situacao_poste === 'novo' ? 'novo' : 'existente');
+  if ('qtd_luminarias' in e) localStorage.setItem('rondaluz-so-poste', e.qtd_luminarias === 0 ? '1' : '0');
 };
 
 // Desenha os botões de escolha dentro de "caixa" e redesenha a cada toque.
-// aoEscolher recebe a escolha completa { equipamento, tipo_poste, situacao_poste, luminaria }.
+// aoEscolher recebe a escolha completa { equipamento, tipo_poste, situacao_poste, luminaria }
+// e qtd_luminarias só quando entra ou sai de "Só poste" (0 = poste sem luminária).
 function montarEscolha(caixa, inicial, aoEscolher) {
   const atual = { ...inicial };
   const desenhar = () => {
-    const proj = atual.equipamento === 'projetor';
+    const so = soPoste(atual);
+    const proj = !so && atual.equipamento === 'projetor';
     const postes = [...Object.keys(TIPOS_POSTE), ...(proj ? [SEM_POSTE] : [])];
-    caixa.innerHTML = `<div class="seg escolha-eq" role="group" aria-label="Equipamento">
-        ${Object.entries(EQUIPAMENTOS).map(([v, nome]) => `<button type="button" data-equipamento="${v}" aria-pressed="${atual.equipamento === v}">${svgLuminaria(atual.luminaria, 16, v)} ${nome}</button>`).join('')}
+    caixa.innerHTML = `<div class="seg escolha-eq tres" role="group" aria-label="Equipamento">
+        ${Object.entries(EQUIPAMENTOS).map(([v, nome]) => `<button type="button" data-equipamento="${v}" aria-pressed="${!so && atual.equipamento === v}">${svgLuminaria(atual.luminaria, 16, v)} ${nome}</button>`).join('')}
+        <button type="button" data-equipamento="so_poste" aria-pressed="${so}">${svgPoste(atual.tipo_poste === SEM_POSTE ? 'duplo_t' : atual.tipo_poste, 16, atual.situacao_poste)} Só poste</button>
       </div>
       <div class="escolha-poste ${proj ? 'com-sem-poste' : ''}" role="group" aria-label="Tipo de poste">
         ${postes.map((v) => `<button type="button" data-tipo-poste="${v}" aria-pressed="${atual.tipo_poste === v}">${svgPoste(v, 34, atual.situacao_poste)}<span>${nomePoste(v)}</span></button>`).join('')}
@@ -63,14 +69,26 @@ function montarEscolha(caixa, inicial, aoEscolher) {
       ${atual.tipo_poste === SEM_POSTE ? '' : `<div class="seg escolha-sit-poste" role="group" aria-label="Poste existente ou novo">
         ${Object.entries(SITUACOES_POSTE).map(([v, nome]) => `<button type="button" data-situacao-poste="${v}" aria-pressed="${atual.situacao_poste === v}">${svgPoste(atual.tipo_poste, 18, v)} Poste ${nome.toLowerCase()}</button>`).join('')}
       </div>`}
-      <div class="seg escolha-lum" role="group" aria-label="Existente ou novo">
+      <div class="seg escolha-lum" role="group" aria-label="Existente ou novo" ${so ? 'hidden' : ''}>
         ${Object.keys(SITUACOES_LUMINARIA).map((v) => `<button type="button" data-luminaria="${v}" aria-pressed="${atual.luminaria === v}">${svgLuminaria(v, 16, atual.equipamento)} ${nomeSituacao({ ...atual, luminaria: v })}</button>`).join('')}
       </div>`;
     const mudar = (campo, valor) => {
-      atual[campo] = valor;
+      const saida = {};
+      if (campo === 'equipamento') {
+        const eraSo = soPoste(atual);
+        if (valor === 'so_poste') {
+          atual.equipamento = 'luminaria';
+          atual.qtd_luminarias = 0;
+        } else {
+          atual.equipamento = valor;
+          if (eraSo) atual.qtd_luminarias = 1;
+        }
+        if (soPoste(atual) !== eraSo) saida.qtd_luminarias = atual.qtd_luminarias;
+      } else atual[campo] = valor;
       atual.tipo_poste = tipoPoste(atual); // luminária não fica "sem poste"
       desenhar();
-      aoEscolher({ ...atual });
+      const { qtd_luminarias: _q, ...resto } = atual;
+      aoEscolher({ ...resto, ...saida });
     };
     $$('[data-equipamento]', caixa).forEach((b) => { b.onclick = () => mudar('equipamento', b.dataset.equipamento); });
     $$('[data-tipo-poste]', caixa).forEach((b) => { b.onclick = () => mudar('tipo_poste', b.dataset.tipoPoste); });
@@ -260,7 +278,7 @@ export async function telaCampo(el, { id }, ctx) {
   const desenharProximo = () => {
     const e = escolhaGuardada();
     $('#b-proximo', el).innerHTML = `<small>Próximo ponto</small>${svgPoste(e.tipo_poste, 22, situacaoPoste(e))}<b>${nomePoste(e.tipo_poste)}${posteNovo(e) ? ' novo' : ''}</b>
-      ${svgLuminaria(e.luminaria, 12, e.equipamento)}<b>${EQUIPAMENTOS[e.equipamento]} ${nomeSituacao(e).toLowerCase()}</b><span class="chip-trocar">trocar</span>`;
+      ${soPoste(e) ? '<b>Sem luminária</b>' : `${svgLuminaria(e.luminaria, 12, e.equipamento)}<b>${EQUIPAMENTOS[e.equipamento]} ${nomeSituacao(e).toLowerCase()}</b>`}<span class="chip-trocar">trocar</span>`;
   };
   desenharProximo();
   $('#b-proximo', el).onclick = () => {
@@ -466,7 +484,7 @@ export async function telaCampo(el, { id }, ctx) {
     const fs = fotosServidor.get(p.id) || [];
     const { caixa, fechar } = abrirModal(`<h3>${p.plaqueta ? `Plaqueta ${esc(p.plaqueta)}` : `Ponto ${numeroDo(p.id)}`}</h3>
       <p class="dica">🔒 Demanda entregue: só consulta.</p>
-      <p>${esc(nomePoste(tipoPoste(p)))}${posteNovo(p) ? ' <b class="poste-novo">novo</b>' : ''}${p.poste ? ` <b>${esc(p.poste)}</b>` : ''} · <b>${p.qtd_luminarias ?? 1}</b> ${equipamento(p) === 'projetor' ? 'proj.' : 'lum.'} ${esc(nomeSituacao(p).toLowerCase())}</p>
+      <p>${esc(nomePoste(tipoPoste(p)))}${posteNovo(p) ? ' <b class="poste-novo">novo</b>' : ''}${p.poste ? ` <b>${esc(p.poste)}</b>` : ''} · ${esc(textoEquipamento(p))}</p>
       ${p.observacoes ? `<p class="lp-obs">${esc(p.observacoes)}</p>` : ''}
       ${fs.length ? `<div class="miniaturas">${fs.filter((f) => f.url).map((f) => `<img src="${f.url}" alt="Foto">`).join('')}</div>` : ''}
       <div class="linha-botoes"><button class="btn primario" id="m-ok">OK</button></div>`);
@@ -900,9 +918,11 @@ export async function telaCampo(el, { id }, ctx) {
     const guardarQtd = (v) => {
       const n = Math.max(0, Math.min(4, Math.round(Number(v) || 0))); // no máximo 4 por ponto
       if (Number(v) > 4) aviso('No máximo 4 luminárias por ponto.');
+      const eraSo = soPoste(s.ponto);
       s.atualizar({ qtd_luminarias: n }); // redesenha o símbolo com os braços
       campoQtd.value = n;
       salvarPonto(s.ponto);
+      if (soPoste(s.ponto) !== eraSo) { guardarEscolha({ ...escolhaGuardada(), qtd_luminarias: n }); desenharProximo(); renderFicha(); }
     };
     campoQtd.onchange = () => guardarQtd(campoQtd.value);
     $$('[data-q]', ficha).forEach((b) => { b.onclick = () => guardarQtd((s.ponto.qtd_luminarias ?? 1) + Number(b.dataset.q)); });
@@ -929,12 +949,15 @@ export async function telaCampo(el, { id }, ctx) {
       const proj = equipamento(s.ponto) === 'projetor';
       $('#f-qtd-rotulo', ficha).textContent = proj ? 'Projetores' : 'Luminárias';
       const semPoste = tipoPoste(s.ponto) === SEM_POSTE;
+      $('.qtd-lum', ficha).hidden = soPoste(s.ponto);
       $('#f-poste-rotulo', ficha).style.visibility = semPoste ? 'hidden' : '';
       $('#f-poste-linha', ficha).hidden = semPoste;
     };
     montarEscolha($('.ficha-escolha', ficha), {
       equipamento: equipamento(p), tipo_poste: tipoPoste(p), situacao_poste: situacaoPoste(p), luminaria: situacaoLuminaria(p),
+      qtd_luminarias: p.qtd_luminarias ?? 1,
     }, (e) => {
+      if ('qtd_luminarias' in e) campoQtd.value = e.qtd_luminarias;
       s.atualizar(e); // redesenha o símbolo no mapa
       guardarEscolha(e); // e vale para os próximos pontos
       desenharProximo();
@@ -1260,8 +1283,7 @@ export async function telaCampo(el, { id }, ctx) {
       rotacao: 90,
       plaqueta: '',
       poste: '',
-      ...escolhaGuardada(),
-      qtd_luminarias: 1,
+      ...escolhaGuardada(), // inclui qtd_luminarias (0 = só poste)
       observacoes: '',
       fora_da_area: false,
     };

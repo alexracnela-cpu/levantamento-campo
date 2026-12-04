@@ -718,3 +718,8 @@ label.check input, .tabela-uso input[type=checkbox] { width: 18px; height: 18px;
 .escolha-sit-poste button svg { background: #fff; border-radius: 4px; padding: 1px; }
 .poste-novo { color: #e00000; }
 .tema-escuro .poste-novo { color: #ff6b6b; }
+
+/* Luminária | Projetor | Só poste */
+.seg.escolha-eq.tres { grid-template-columns: 1fr 1fr 1fr; }
+.seg.escolha-eq.tres button { padding-left: 4px; padding-right: 4px; font-size: .92rem; gap: 4px; }
+.seg.escolha-eq.tres button svg { max-width: 34px; }
